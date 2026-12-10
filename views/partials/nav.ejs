@@ -7,6 +7,10 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>
     <span>Entries</span>
   </a>
+  <a href="/budgets"<%- tab === 'budgets' ? ' class="on" aria-current="page"' : '' %>>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg>
+    <span>Budgets</span>
+  </a>
   <a href="/more"<%- tab === 'more' ? ' class="on" aria-current="page"' : '' %>>
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg>
     <span>More</span>

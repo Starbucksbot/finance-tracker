@@ -78,3 +78,8 @@ export function shortDate(date: string): string {
 export function monthShort(month: Month): string {
   return utcFmt({ month: 'short' }).format(asUtc(`${month}-01`));
 }
+
+/** "February" */
+export function monthName(month: Month): string {
+  return utcFmt({ month: 'long' }).format(asUtc(`${month}-01`));
+}

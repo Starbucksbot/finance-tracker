@@ -1,0 +1,45 @@
+<div id="budgets-view">
+  <header class="month-bar">
+    <a class="step" href="/budgets?month=<%= prev %>" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
+    <h1><%= monthTitle %></h1>
+    <a class="step" href="/budgets?month=<%= next %>" aria-label="Next month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+  </header>
+
+  <% if (notice) { %><p class="notice" role="status"><%= notice %></p><% } %>
+
+  <% if (total) { %>
+    <div class="tot">
+      <small>Spent of your budgets</small>
+      <strong><%= money(total.spent) %> of <%= money(total.limit) %></strong>
+      <progress class="prog p-<%= total.tone %>" max="100" value="<%= total.pct %>" aria-label="<%= total.pct %>% of all budgets used"></progress>
+    </div>
+  <% } else { %>
+    <div class="empty">
+      <h2>No budgets for <%= monthTitle %> yet</h2>
+      <% if (canCopy) { %>
+        <p class="muted">Copy <%= prevName %>'s limits to get started, or set a limit on any category below.</p>
+        <form method="post" action="/budgets/copy" hx-post="/budgets/copy" hx-target="#budgets-view" hx-swap="outerHTML">
+          <input type="hidden" name="_csrf" value="<%= csrf %>">
+          <input type="hidden" name="month" value="<%= month %>">
+          <button type="submit" class="btn btn-primary">Copy <%= prevName %>'s budgets</button>
+        </form>
+      <% } else { %>
+        <p class="muted">Set a limit on any category below to see how you're doing.</p>
+      <% } %>
+    </div>
+  <% } %>
+
+  <ul class="blist">
+    <% rows.forEach(function (r) { %>
+      <%- include('budget-row', { r: r, month: month, editing: r.categoryId === editId, error: r.categoryId === editId ? error : '', typed: locals.typed }) %>
+    <% }); %>
+  </ul>
+
+  <% if (hasLimits && canCopy) { %>
+    <form method="post" action="/budgets/copy" hx-post="/budgets/copy" hx-target="#budgets-view" hx-swap="outerHTML" class="copy-form">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <input type="hidden" name="month" value="<%= month %>">
+      <button type="submit" class="btn btn-secondary">Copy <%= prevName %>'s budgets</button>
+    </form>
+  <% } %>
+</div>

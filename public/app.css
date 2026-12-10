@@ -296,6 +296,57 @@ input[type='date'] { -webkit-appearance: none; appearance: none; text-align: lef
 .hint { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
 .add-btn { margin-top: 16px; }
 
+/* ---------- budgets ---------- */
+.tot { background: var(--surface); border-radius: 14px; padding: 12px 14px; margin-top: 14px; }
+.tot small { display: block; font-size: 14px; color: var(--muted); }
+.tot strong { display: block; font-size: 20px; font-weight: 600; margin-top: 2px; }
+.notice { margin: 14px 0 0; padding: 10px 14px; border-radius: 12px; background: #1f2a26; color: var(--income); font-size: 15px; }
+.blist { list-style: none; margin: 0; padding: 0; }
+.bitem { background: var(--surface); border-radius: 14px; padding: 12px 14px; margin-top: 10px; }
+.btop { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.btop strong { flex: 1; min-width: 0; font-weight: 500; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btop .dot { width: 12px; height: 12px; border-radius: 4px; flex: none; background: var(--cat, #7f77dd); }
+.limit-btn, .set-btn {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 14px;
+  border-radius: 12px; text-decoration: none; font-size: 16px;
+}
+.limit-btn { background: var(--surface-2); color: var(--text); }
+.limit-btn span { color: var(--muted); }
+.set-btn { border: 1.5px dashed #444; color: #a9a3f0; font-size: 15px; }
+.limit-btn:active, .set-btn:active { transform: scale(0.97); }
+.bstat { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 15px; color: var(--muted); }
+.bstat b { font-weight: 500; }
+.t-ok { color: var(--income); }
+.t-warn { color: var(--warning); }
+.t-over { color: var(--danger); }
+.t-none { color: var(--muted); }
+
+progress.prog {
+  -webkit-appearance: none; appearance: none; display: block;
+  width: 100%; height: 8px; margin-top: 8px; border: 0; border-radius: 4px; overflow: hidden;
+  background: #2c2c2c; color: var(--income);
+}
+progress.prog::-webkit-progress-bar { background: #2c2c2c; border-radius: 4px; }
+progress.prog::-webkit-progress-value { border-radius: 4px; background: var(--income); }
+progress.prog::-moz-progress-bar { border-radius: 4px; background: var(--income); }
+progress.p-warn::-webkit-progress-value { background: var(--warning); }
+progress.p-warn::-moz-progress-bar { background: var(--warning); }
+progress.p-over::-webkit-progress-value { background: var(--danger); }
+progress.p-over::-moz-progress-bar { background: var(--danger); }
+
+.bedit { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+.bedit-row { display: flex; gap: 10px; align-items: stretch; }
+.money-field {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0 14px;
+  min-height: 52px; border-radius: 12px; background: var(--surface-2); border: 1.5px solid var(--accent);
+}
+.money-field.has-error { border-color: var(--danger); }
+.money-field span { color: var(--muted); font-size: 18px; }
+.money-field input { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; font-size: 20px; }
+.bedit .btn.compact { width: auto; flex: 1; min-height: 52px; margin-top: 0; font-size: 16px; }
+.money-field input { height: 48px; padding: 0; }
+.copy-form { margin-top: 16px; }
+
 /* Touch: no double-tap delay, controls aren't text-selectable, instant press feedback. */
 button, a, [role='button'], input[type='submit'], label { touch-action: manipulation; }
 button, [role='button'] {

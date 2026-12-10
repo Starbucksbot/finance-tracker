@@ -9,6 +9,7 @@ import { loginRouter } from './routes/login.js';
 import { overviewRouter } from './routes/overview.js';
 import { entriesRouter } from './routes/entries.js';
 import { categoriesRouter } from './routes/categories.js';
+import { budgetsRouter } from './routes/budgets.js';
 import { moreRouter } from './routes/more.js';
 import type { RouteCtx } from './routes/ctx.js';
 
@@ -110,6 +111,7 @@ export function createApp(
   const ctx: RouteCtx = { config, repo, now: deps.now ?? Date.now };
   app.use(overviewRouter(ctx));
   app.use(entriesRouter(ctx));
+  app.use(budgetsRouter(ctx));
   app.use(categoriesRouter(ctx));
   app.use(moreRouter());
 

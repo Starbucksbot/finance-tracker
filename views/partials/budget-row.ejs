@@ -1,0 +1,47 @@
+<% const typedValue = locals.typed !== undefined ? typed : r.plainLimit; %>
+<li class="bitem" id="budget-<%= r.categoryId %>">
+  <div class="btop">
+    <i class="dot cat-<%= r.categoryId %>" aria-hidden="true"></i>
+    <strong><%= r.name %></strong>
+    <% if (!editing) { %>
+      <% if (r.limitCents !== null) { %>
+        <a class="limit-btn" href="/budgets?month=<%= month %>&edit=<%= r.categoryId %>"
+           hx-get="/budgets/<%= r.categoryId %>/edit?month=<%= month %>" hx-target="#budget-<%= r.categoryId %>" hx-swap="outerHTML"
+           aria-label="Change the limit for <%= r.name %>, now <%= money(r.limitCents) %>"><span aria-hidden="true"><%= symbol %></span><%= r.limitShort %></a>
+      <% } else { %>
+        <a class="set-btn" href="/budgets?month=<%= month %>&edit=<%= r.categoryId %>"
+           hx-get="/budgets/<%= r.categoryId %>/edit?month=<%= month %>" hx-target="#budget-<%= r.categoryId %>" hx-swap="outerHTML">Set a limit</a>
+      <% } %>
+    <% } %>
+  </div>
+
+  <% if (editing) { %>
+    <form method="post" action="/budgets" hx-post="/budgets" hx-target="#budgets-view" hx-swap="outerHTML" class="bedit">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <input type="hidden" name="month" value="<%= month %>">
+      <input type="hidden" name="categoryId" value="<%= r.categoryId %>">
+      <div class="bedit-row">
+        <div class="money-field<%= error ? ' has-error' : '' %>">
+          <span aria-hidden="true"><%= symbol %></span>
+          <input name="limit" inputmode="decimal" autocomplete="off" aria-label="Monthly limit for <%= r.name %>"
+                 placeholder="400" value="<%= typedValue %>" required autofocus>
+        </div>
+        <button type="submit" class="btn btn-primary compact" name="action" value="save">Save</button>
+      </div>
+      <% if (error) { %><p class="msg msg-error" role="alert"><%= error %></p><% } %>
+      <div class="bedit-row">
+        <% if (r.limitCents !== null) { %>
+          <button type="submit" class="btn btn-secondary compact" name="action" value="clear" formnovalidate>Remove limit</button>
+        <% } %>
+        <a class="btn btn-secondary compact" href="/budgets?month=<%= month %>"
+           hx-get="/budgets/<%= r.categoryId %>/row?month=<%= month %>" hx-target="#budget-<%= r.categoryId %>" hx-swap="outerHTML">Cancel</a>
+      </div>
+    </form>
+  <% } else { %>
+    <% if (r.limitCents !== null) { %>
+      <progress class="prog p-<%= r.tone %>" max="100" value="<%= r.pct %>"
+                aria-label="<%= r.name %>: <%= r.usedPct %>% of the limit used"></progress>
+    <% } %>
+    <div class="bstat"><b class="t-<%= r.tone %>"><%= r.label %></b><span><%= r.side %></span></div>
+  <% } %>
+</li>
