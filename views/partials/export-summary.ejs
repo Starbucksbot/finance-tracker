@@ -1,0 +1,9 @@
+<div id="export-summary" class="sumcard" aria-live="polite">
+  <% if (locals.error) { %>
+    <p class="msg msg-error"><%= error %></p>
+  <% } else { %>
+    <strong><%= count %> <%= count === 1 ? 'entry' : 'entries' %></strong>
+    <span><%= what %>, income and spending together.</span>
+    <code><%= filename %></code>
+  <% } %>
+</div>

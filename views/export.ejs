@@ -1,0 +1,32 @@
+<%- include('partials/head', { title, csrf }) %>
+<main class="page has-nav">
+  <a class="back" href="/more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>More</a>
+  <h1>Export</h1>
+  <p class="muted">Download your entries as a spreadsheet file you can open in Excel, Numbers or Google Sheets.</p>
+
+  <form method="get" action="/export.csv" class="export-form" hx-get="/export/summary" hx-trigger="change" hx-target="#export-summary" hx-swap="outerHTML">
+    <p class="lab">Quick pick</p>
+    <div class="range-chips">
+      <button type="button" class="range-chip<%= activeQuick === 'thisMonth' ? ' on' : '' %>" data-range-from="<%= quick.thisMonth.from %>" data-range-to="<%= quick.thisMonth.to %>">This month</button>
+      <button type="button" class="range-chip<%= activeQuick === 'last3' ? ' on' : '' %>" data-range-from="<%= quick.last3.from %>" data-range-to="<%= quick.last3.to %>">Last 3 months</button>
+      <button type="button" class="range-chip<%= activeQuick === 'thisYear' ? ' on' : '' %>" data-range-from="<%= quick.thisYear.from %>" data-range-to="<%= quick.thisYear.to %>">This year</button>
+    </div>
+
+    <p class="lab">Or choose months</p>
+    <div class="pair">
+      <label>From
+        <input class="field" type="month" name="from" value="<%= from %>" required pattern="\d{4}-(0[1-9]|1[0-2])" placeholder="2026-01">
+      </label>
+      <label>To
+        <input class="field" type="month" name="to" value="<%= to %>" required pattern="\d{4}-(0[1-9]|1[0-2])" placeholder="2026-03">
+      </label>
+    </div>
+
+    <%- include('partials/export-summary') %>
+
+    <button type="submit" class="btn btn-primary">Download file</button>
+    <p class="note center">The file goes to your phone's Downloads. Nothing is sent anywhere else.</p>
+  </form>
+</main>
+<%- include('partials/nav') %>
+<%- include('partials/foot') %>

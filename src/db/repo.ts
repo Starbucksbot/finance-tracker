@@ -246,6 +246,13 @@ export function createRepo(db: Db) {
       ).map(toEntry);
     },
 
+    countEntriesBetween(from: Month, to: Month): number {
+      const r = db
+        .prepare('SELECT COUNT(*) AS n FROM entries WHERE date >= ? AND date < ?')
+        .get(monthStart(from), monthEnd(to)) as { n: number };
+      return r.n;
+    },
+
     // ---- totals ----
     monthTotals(month: Month): MonthTotals {
       const rows = db

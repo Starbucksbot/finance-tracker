@@ -63,3 +63,23 @@ document.addEventListener('change', (e) => {
     if (!match && radio?.checked) radio.checked = false;
   }
 });
+
+// Export page: quick-pick chips fill both month fields, then tell htmx the form changed.
+document.addEventListener('click', (e) => {
+  const chip = e.target instanceof Element ? e.target.closest('[data-range-from]') : null;
+  if (!chip) return;
+  const form = chip.closest('form');
+  if (!form) return;
+  form.elements.from.value = chip.getAttribute('data-range-from');
+  form.elements.to.value = chip.getAttribute('data-range-to');
+  for (const c of form.querySelectorAll('[data-range-from]')) c.classList.toggle('on', c === chip);
+  form.elements.to.dispatchEvent(new Event('change', { bubbles: true }));
+});
+
+// Typing in the month fields clears the chip highlight.
+document.addEventListener('change', (e) => {
+  const input = e.target;
+  if (!(input instanceof HTMLInputElement) || (input.name !== 'from' && input.name !== 'to')) return;
+  if (!input.closest('.export-form') || !e.isTrusted) return;
+  for (const c of input.form.querySelectorAll('[data-range-from]')) c.classList.remove('on');
+});

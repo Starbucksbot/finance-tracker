@@ -347,6 +347,28 @@ progress.p-over::-moz-progress-bar { background: var(--danger); }
 .money-field input { height: 48px; padding: 0; }
 .copy-form { margin-top: 16px; }
 
+/* ---------- export ---------- */
+.back { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; color: #a9a3f0; text-decoration: none; font-size: 16px; }
+.back svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.export-form { display: flex; flex-direction: column; }
+.range-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.range-chip {
+  min-height: 44px; padding: 0 16px; border-radius: 22px; border: 2px solid transparent;
+  background: var(--surface-2); color: var(--text); font: inherit; font-size: 16px;
+}
+.range-chip.on { border-color: var(--accent); background: #2b2946; }
+.range-chip:active { transform: scale(0.97); }
+.pair { display: flex; gap: 10px; }
+.pair label { flex: 1; min-width: 0; font-size: 14px; color: var(--muted); }
+.pair .field { margin-top: 6px; min-height: 52px; padding: 0 8px 0 12px; font-size: 16px; }
+.sumcard { margin-top: 18px; background: var(--surface); border-radius: 14px; padding: 14px; }
+.sumcard strong { display: block; font-size: 18px; font-weight: 600; }
+.sumcard span { display: block; margin-top: 4px; font-size: 15px; color: var(--muted); line-height: 1.4; }
+.sumcard code { display: block; margin-top: 8px; font: 13px ui-monospace, Menlo, monospace; color: #c8c8c8; word-break: break-all; }
+.sumcard .msg { margin: 0; }
+.export-form .btn { margin-top: 18px; }
+.center { text-align: center; }
+
 /* Touch: no double-tap delay, controls aren't text-selectable, instant press feedback. */
 button, a, [role='button'], input[type='submit'], label { touch-action: manipulation; }
 button, [role='button'] {
@@ -366,6 +388,7 @@ button, [role='button'] {
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 @media (hover: hover) and (pointer: fine) {
+  .range-chip:hover { background: #313131; }
   .btn-primary:hover { background: #8d86e6; }
   .btn-secondary:hover { background: #313131; }
   .icon-btn:hover { color: var(--text); }
