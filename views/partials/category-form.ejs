@@ -1,0 +1,42 @@
+<div class="sheet-head">
+  <h2><%= title %></h2>
+  <a class="icon-btn" href="/categories" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<form method="post" action="<%= action %>" hx-post="<%= action %>" hx-target="#categories-view" hx-swap="outerHTML" class="sheet-form">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+
+  <% if (!cat) { %>
+    <fieldset class="seg">
+      <legend class="sr-only">Type</legend>
+      <label><input type="radio" name="kind" value="expense"<%= values.kind !== 'income' ? ' checked' : '' %>><span>Spending</span></label>
+      <label><input type="radio" name="kind" value="income"<%= values.kind === 'income' ? ' checked' : '' %>><span>Income</span></label>
+    </fieldset>
+    <% if (errors.kind) { %><p class="msg msg-error" role="alert"><%= errors.kind %></p><% } %>
+  <% } %>
+
+  <label class="lab" for="cat-name">Name</label>
+  <input id="cat-name" class="field<%= errors.name ? ' has-error' : '' %>" name="name" maxlength="40" autocomplete="off"
+         placeholder="Pets" value="<%= values.name %>" required>
+  <% if (errors.name) { %><p class="msg msg-error" role="alert"><%= errors.name %></p><% } %>
+
+  <p class="lab">Color</p>
+  <div class="swatches" role="radiogroup" aria-label="Color">
+    <% palette.forEach(function (hex, i) { %>
+      <label class="swatch-pick pc-<%= i %>">
+        <input type="radio" name="color" value="<%= hex %>"<%= String(values.color).toLowerCase() === hex.toLowerCase() ? ' checked' : '' %> aria-label="Color <%= i + 1 %>">
+        <span></span>
+      </label>
+    <% }); %>
+  </div>
+  <% if (errors.color) { %><p class="msg msg-error" role="alert"><%= errors.color %></p><% } %>
+
+  <button type="submit" class="btn btn-primary">Save</button>
+</form>
+<% if (cat) { %>
+  <form method="post" action="/categories/<%= cat.id %>/<%= cat.archived ? 'restore' : 'archive' %>"
+        hx-post="/categories/<%= cat.id %>/<%= cat.archived ? 'restore' : 'archive' %>"
+        hx-target="#categories-view" hx-swap="outerHTML" class="sheet-form tight">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <button type="submit" class="btn btn-secondary"><%= cat.archived ? 'Show this category again' : 'Hide this category' %></button>
+  </form>
+<% } %>

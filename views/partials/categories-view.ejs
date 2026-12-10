@@ -1,0 +1,39 @@
+<div id="categories-view">
+  <h1>Categories</h1>
+
+  <% const sections = [['Spending', spending], ['Income', income]]; %>
+  <% sections.forEach(function (sec) { %>
+    <h2 class="day"><%= sec[0] %></h2>
+    <ul class="rows">
+      <% sec[1].forEach(function (c) { %>
+        <li>
+          <a class="row" href="/categories/<%= c.id %>/edit" hx-get="/categories/<%= c.id %>/edit" hx-target="#sheet-body">
+            <span class="swatch cat-<%= c.id %>" aria-hidden="true"></span>
+            <span class="row-text"><strong><%= c.name %></strong></span>
+            <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          </a>
+        </li>
+      <% }); %>
+    </ul>
+  <% }); %>
+
+  <% if (hidden.length) { %>
+    <h2 class="day">Hidden</h2>
+    <ul class="rows">
+      <% hidden.forEach(function (c) { %>
+        <li>
+          <a class="row" href="/categories/<%= c.id %>/edit" hx-get="/categories/<%= c.id %>/edit" hx-target="#sheet-body">
+            <span class="swatch cat-<%= c.id %> dim" aria-hidden="true"></span>
+            <span class="row-text"><strong class="muted"><%= c.name %></strong></span>
+            <span class="tag">Restore</span>
+          </a>
+        </li>
+      <% }); %>
+    </ul>
+  <% } %>
+  <p class="note">Hiding a category removes it from the pickers but keeps your past entries.</p>
+
+  <a class="fab" href="/categories/new" hx-get="/categories/new" hx-target="#sheet-body">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Category
+  </a>
+</div>

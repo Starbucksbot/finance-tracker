@@ -54,3 +54,20 @@ export async function attempt(app: express.Express, password: string, ip?: strin
   if (ip) req.set('X-Forwarded-For', ip);
   return { res: await req, cookie };
 }
+
+/** Sign in and return helpers for authenticated requests. */
+export async function signIn(over: Record<string, string> = {}) {
+  const ctx = makeApp(over);
+  const { res } = await attempt(ctx.app, PASSWORD);
+  const cookie = (cookieOf(res) ?? '').split(';')[0] as string;
+  const token = csrfFrom((await request(ctx.app).get('/more').set('Cookie', cookie)).text);
+  const get = (url: string, htmx = false) => {
+    const r = request(ctx.app).get(url).set('Cookie', cookie);
+    return htmx ? r.set('HX-Request', 'true') : r;
+  };
+  const post = (url: string, body: Record<string, string>, htmx = false) => {
+    const r = request(ctx.app).post(url).set('Cookie', cookie).type('form').send({ _csrf: token, ...body });
+    return htmx ? r.set('HX-Request', 'true') : r;
+  };
+  return { ...ctx, get, post, cookie, token };
+}

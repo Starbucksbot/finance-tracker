@@ -4,7 +4,7 @@ import { Router } from 'express';
 export function overviewRouter(): Router {
   const router = Router();
   router.get('/', (_req, res) => {
-    res.render('home', { title: 'Home' });
+    res.render('home', { title: 'Overview', tab: 'overview' });
   });
   return router;
 }

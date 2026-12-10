@@ -1,0 +1,9 @@
+<div class="sheet-head"><h2>Delete this entry?</h2></div>
+<p class="muted"><%= money(entry.amountCents) %> for <%= entry.categoryName %> on <%= when %>. This can't be undone.</p>
+<form method="post" action="/entries/<%= entry.id %>/delete" hx-post="/entries/<%= entry.id %>/delete"
+      hx-target="#entries-view" hx-swap="outerHTML" class="sheet-form">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <input type="hidden" name="month" value="<%= month %>">
+  <button type="submit" class="btn btn-danger">Delete</button>
+  <a class="btn btn-secondary" href="/entries?month=<%= month %>" data-close-sheet>Keep it</a>
+</form>

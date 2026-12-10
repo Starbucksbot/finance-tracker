@@ -1,0 +1,14 @@
+<nav class="tabbar" aria-label="Main">
+  <a href="/"<%- tab === 'overview' ? ' class="on" aria-current="page"' : '' %>>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12A9 9 0 1 1 12 3v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg>
+    <span>Overview</span>
+  </a>
+  <a href="/entries"<%- tab === 'entries' ? ' class="on" aria-current="page"' : '' %>>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>
+    <span>Entries</span>
+  </a>
+  <a href="/more"<%- tab === 'more' ? ' class="on" aria-current="page"' : '' %>>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg>
+    <span>More</span>
+  </a>
+</nav>

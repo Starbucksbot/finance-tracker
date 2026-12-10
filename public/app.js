@@ -1,11 +1,65 @@
-// Show/hide password. No inline scripts allowed by CSP, so this lives here.
+// All page behaviour lives here: the CSP forbids inline scripts and handlers.
+
+const sheet = () => document.getElementById('sheet');
+
+function openSheet() {
+  const dlg = sheet();
+  if (dlg && !dlg.open) dlg.showModal();
+}
+
+function closeSheet() {
+  const dlg = sheet();
+  if (dlg && dlg.open) dlg.close();
+}
+
+// Show/hide password.
 document.addEventListener('click', (e) => {
-  const btn = e.target instanceof Element ? e.target.closest('[data-toggle-password]') : null;
-  if (!btn) return;
-  const input = document.getElementById(btn.getAttribute('data-toggle-password'));
-  if (!(input instanceof HTMLInputElement)) return;
-  const show = input.type === 'password';
-  input.type = show ? 'text' : 'password';
-  btn.setAttribute('aria-pressed', String(show));
-  btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  const target = e.target instanceof Element ? e.target : null;
+  if (!target) return;
+
+  const toggle = target.closest('[data-toggle-password]');
+  if (toggle) {
+    const input = document.getElementById(toggle.getAttribute('data-toggle-password'));
+    if (input instanceof HTMLInputElement) {
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      toggle.setAttribute('aria-pressed', String(show));
+      toggle.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    }
+    return;
+  }
+
+  // Close buttons inside the sheet, and taps on the dimmed backdrop.
+  if (target.closest('[data-close-sheet]') && sheet()?.open) {
+    e.preventDefault();
+    closeSheet();
+  } else if (target === sheet()) {
+    closeSheet();
+  }
+});
+
+// htmx put new content in the sheet → show it.
+document.addEventListener('htmx:afterSwap', (e) => {
+  if (e.detail?.target?.id === 'sheet-body') openSheet();
+});
+
+// Server says the save worked (HX-Trigger: closeSheet).
+document.addEventListener('closeSheet', () => {
+  closeSheet();
+  const body = document.getElementById('sheet-body');
+  if (body) body.innerHTML = '';
+});
+
+// Expense/Income toggle shows only the matching category chips.
+document.addEventListener('change', (e) => {
+  const input = e.target;
+  if (!(input instanceof HTMLInputElement) || input.name !== 'type') return;
+  const form = input.form;
+  if (!form) return;
+  for (const chip of form.querySelectorAll('.chip[data-kind]')) {
+    const match = chip.getAttribute('data-kind') === input.value;
+    chip.hidden = !match;
+    const radio = chip.querySelector('input');
+    if (!match && radio?.checked) radio.checked = false;
+  }
 });

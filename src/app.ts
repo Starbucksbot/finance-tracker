@@ -1,11 +1,16 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { join } from 'node:path';
+import { formatCents } from './money.js';
 import { csrfProtection, requireLogin, sessionMiddleware } from './auth.js';
 import type { Config } from './config.js';
 import type { Db } from './db/index.js';
 import { createRepo } from './db/repo.js';
 import { loginRouter } from './routes/login.js';
 import { overviewRouter } from './routes/overview.js';
+import { entriesRouter } from './routes/entries.js';
+import { categoriesRouter } from './routes/categories.js';
+import { moreRouter } from './routes/more.js';
+import type { RouteCtx } from './routes/ctx.js';
 
 export interface AppDeps {
   config: Config;
@@ -60,7 +65,14 @@ export function createApp(
     next();
   });
 
-  app.use(express.static(join(rootDir, 'public'), { index: false, maxAge: '1h' }));
+  app.use(express.static(join(rootDir, 'public'), { index: false, maxAge: 0 }));
+
+  // htmx is served from node_modules (no CDN).
+  app.get('/vendor/htmx.min.js', (_req, res, next) => {
+    res.sendFile(join(rootDir, 'node_modules/htmx.org/dist/htmx.min.js'), { maxAge: '1d' }, (err) => {
+      if (err) next(err);
+    });
+  });
 
   app.get('/healthz', (_req, res) => {
     res.set('Cache-Control', 'no-store').type('text/plain').send('ok');
@@ -77,8 +89,23 @@ export function createApp(
   app.use(loginRouter({ config, log, failDelayMs: deps.failDelayMs ?? 300 }));
   extra?.(app);
 
+  const symbol = formatCents(0, config.CURRENCY).replace(/[\d.,\s]/g, '');
+  app.use((_req, res, next) => {
+    res.locals['money'] = (cents: number): string => formatCents(cents, config.CURRENCY);
+    res.locals['symbol'] = symbol;
+    next();
+  });
+
   app.use(requireLogin);
+  app.use((_req, res, next) => {
+    res.locals['signedIn'] = true;
+    next();
+  });
+  const ctx: RouteCtx = { config, repo, now: deps.now ?? Date.now };
   app.use(overviewRouter());
+  app.use(entriesRouter(ctx));
+  app.use(categoriesRouter(ctx));
+  app.use(moreRouter());
 
   app.use((req, res) => {
     res.status(404).render('error', {

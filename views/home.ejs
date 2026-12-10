@@ -1,10 +1,8 @@
 <%- include('partials/head', { title, csrf }) %>
-<main class="page">
-  <h1>You're in</h1>
-  <p class="muted">Your money screens are coming next.</p>
-  <form method="post" action="/logout">
-    <input type="hidden" name="_csrf" value="<%= csrf %>">
-    <button type="submit" class="btn btn-secondary">Sign out</button>
-  </form>
+<main class="page has-nav">
+  <h1>Overview</h1>
+  <p class="muted">Totals and charts are coming in the next phase. Head to Entries to add your first one.</p>
+  <a class="btn btn-primary" href="/entries">Go to entries</a>
 </main>
+<%- include('partials/nav') %>
 <%- include('partials/foot') %>

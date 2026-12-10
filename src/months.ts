@@ -50,3 +50,26 @@ export function todayIn(tz: string, now: Date = new Date()): string {
 
 export const currentMonth = (tz: string, now: Date = new Date()): Month =>
   todayIn(tz, now).slice(0, 7);
+
+const utcFmt = (opts: Intl.DateTimeFormatOptions): Intl.DateTimeFormat =>
+  new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', ...opts });
+
+const asUtc = (date: string): Date => new Date(`${date}T00:00:00Z`);
+
+/** "March 2026" */
+export function monthLabel(month: Month): string {
+  return utcFmt({ month: 'long', year: 'numeric' }).format(asUtc(`${month}-01`));
+}
+
+/** "Today", "Yesterday", otherwise "Fri, Mar 14". */
+export function dayLabel(date: string, today: string): string {
+  if (date === today) return 'Today';
+  const yesterday = new Date(asUtc(today).getTime() - 86_400_000).toISOString().slice(0, 10);
+  if (date === yesterday) return 'Yesterday';
+  return utcFmt({ weekday: 'short', month: 'short', day: 'numeric' }).format(asUtc(date));
+}
+
+/** "Mar 14" */
+export function shortDate(date: string): string {
+  return utcFmt({ month: 'short', day: 'numeric' }).format(asUtc(date));
+}

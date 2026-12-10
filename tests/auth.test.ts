@@ -48,7 +48,7 @@ describe('login', () => {
     const { app } = makeApp();
     const { res } = await attempt(app, PASSWORD);
     const cookie = (cookieOf(res) ?? '').split(';')[0] as string;
-    const home = await request(app).get('/').set('Cookie', cookie);
+    const home = await request(app).get('/more').set('Cookie', cookie);
     const out = await request(app).post('/logout').set('Cookie', cookie).type('form').send({ _csrf: csrfFrom(home.text) });
     expect(out.status).toBe(302);
     expect((await request(app).get('/').set('Cookie', cookie)).status).toBe(302);
@@ -164,7 +164,7 @@ describe('CSRF', () => {
     const { app } = makeApp();
     const { res } = await attempt(app, PASSWORD);
     const cookie = (cookieOf(res) ?? '').split(';')[0] as string;
-    const token = csrfFrom((await request(app).get('/').set('Cookie', cookie)).text);
+    const token = csrfFrom((await request(app).get('/more').set('Cookie', cookie)).text);
     expect((await request(app).post('/logout').set('Cookie', cookie)).status).toBe(403);
     expect((await request(app).post('/logout').set('Cookie', cookie).set('X-CSRF-Token', 'bad')).status).toBe(403);
     expect((await request(app).post('/logout').set('Cookie', cookie).set('X-CSRF-Token', token)).status).toBe(302);
