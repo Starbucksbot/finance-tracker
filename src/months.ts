@@ -73,3 +73,8 @@ export function dayLabel(date: string, today: string): string {
 export function shortDate(date: string): string {
   return utcFmt({ month: 'short', day: 'numeric' }).format(asUtc(date));
 }
+
+/** "Mar" */
+export function monthShort(month: Month): string {
+  return utcFmt({ month: 'short' }).format(asUtc(`${month}-01`));
+}

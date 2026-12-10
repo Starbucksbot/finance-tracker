@@ -1,8 +1,50 @@
 <%- include('partials/head', { title, csrf }) %>
 <main class="page has-nav">
-  <h1>Overview</h1>
-  <p class="muted">Totals and charts are coming in the next phase. Head to Entries to add your first one.</p>
-  <a class="btn btn-primary" href="/entries">Go to entries</a>
+  <header class="month-bar">
+    <a class="step" href="/?month=<%= prev %>" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
+    <h1><%= monthTitle %></h1>
+    <a class="step" href="/?month=<%= next %>" aria-label="Next month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+  </header>
+
+  <% const net = totals.netCents; %>
+  <div class="cards">
+    <div class="card"><small>Income</small><strong class="inc"><%= money(totals.incomeCents) %></strong></div>
+    <div class="card"><small>Spent</small><strong><%= money(totals.spentCents) %></strong></div>
+    <div class="card wide">
+      <div><small>Left over this month</small><strong class="<%= net < 0 ? 'neg' : 'inc' %>"><%= net > 0 ? '+' : '' %><%= money(net) %></strong></div>
+    </div>
+  </div>
+
+  <section class="panel" aria-labelledby="h-donut">
+    <h2 id="h-donut">Where your money went</h2>
+    <% if (!spend.length) { %>
+      <p class="muted pad">No spending yet in <%= monthTitle %>.</p>
+    <% } else { %>
+      <div class="donut-wrap">
+        <canvas data-chart="<%= JSON.stringify({ type: 'donut', data: chartData.donut }) %>" role="img"
+                aria-label="Donut chart of spending by category. The list below has the same numbers."></canvas>
+        <div class="donut-mid"><small>Spent</small><strong><%= money(totals.spentCents) %></strong></div>
+      </div>
+      <ul class="legend">
+        <% spend.forEach(function (s) { %>
+          <li><i class="dot cat-<%= s.categoryId %>" aria-hidden="true"></i><span><%= s.name %></span><em><%= s.percent %>%</em><b><%= money(s.cents) %></b></li>
+        <% }); %>
+      </ul>
+    <% } %>
+  </section>
+
+  <section class="panel" aria-labelledby="h-bars">
+    <h2 id="h-bars">Last 12 months</h2>
+    <div class="bars-wrap">
+      <canvas data-chart="<%= JSON.stringify({ type: 'bars', data: chartData.bars }) %>" role="img"
+              aria-label="Bar chart of spending for the last 12 months"></canvas>
+    </div>
+    <p class="hint">Tap a bar to see that month.</p>
+  </section>
+
+  <a class="btn btn-primary add-btn" href="/entries/new?month=<%= month %>">Add entry</a>
 </main>
+<script src="/vendor/chart.umd.min.js" defer></script>
+<script src="/charts.js" defer></script>
 <%- include('partials/nav') %>
 <%- include('partials/foot') %>

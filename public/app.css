@@ -267,6 +267,35 @@ input[type='date'] { -webkit-appearance: none; appearance: none; text-align: lef
 .btn-danger { background: #3c2427; color: var(--danger); }
 .btn-secondary { text-decoration: none; }
 
+/* ---------- overview ---------- */
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.card { background: var(--surface); border-radius: 14px; padding: 12px 14px; min-width: 0; }
+.card small { display: block; font-size: 14px; color: var(--muted); }
+.card strong { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.card.wide { grid-column: 1 / 3; }
+.card.wide strong { font-size: 26px; }
+.neg { color: var(--danger); }
+.panel { background: var(--surface); border-radius: 16px; padding: 16px; margin-top: 12px; }
+.panel h2 { margin: 0 0 12px; font-size: 17px; font-weight: 600; }
+.pad { padding: 12px 0 8px; }
+.donut-wrap { position: relative; height: 190px; }
+.donut-mid {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; pointer-events: none;
+}
+.donut-mid small { font-size: 13px; color: var(--muted); }
+.donut-mid strong { font-size: 20px; font-weight: 600; }
+.legend { list-style: none; margin: 12px 0 0; padding: 0; }
+.legend li { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 16px; }
+.legend li + li { border-top: 1px solid #262626; }
+.legend .dot { width: 12px; height: 12px; border-radius: 4px; flex: none; background: var(--cat, #7f77dd); }
+.legend span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.legend em { font-style: normal; color: var(--muted); font-size: 14px; }
+.legend b { font-weight: 500; min-width: 4.5em; text-align: right; }
+.bars-wrap { position: relative; height: 190px; }
+.hint { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
+.add-btn { margin-top: 16px; }
+
 /* Touch: no double-tap delay, controls aren't text-selectable, instant press feedback. */
 button, a, [role='button'], input[type='submit'], label { touch-action: manipulation; }
 button, [role='button'] {

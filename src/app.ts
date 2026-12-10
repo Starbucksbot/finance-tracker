@@ -74,6 +74,12 @@ export function createApp(
     });
   });
 
+  app.get('/vendor/chart.umd.min.js', (_req, res, next) => {
+    res.sendFile(join(rootDir, 'node_modules/chart.js/dist/chart.umd.min.js'), { maxAge: '1d' }, (err) => {
+      if (err) next(err);
+    });
+  });
+
   app.get('/healthz', (_req, res) => {
     res.set('Cache-Control', 'no-store').type('text/plain').send('ok');
   });
@@ -102,7 +108,7 @@ export function createApp(
     next();
   });
   const ctx: RouteCtx = { config, repo, now: deps.now ?? Date.now };
-  app.use(overviewRouter());
+  app.use(overviewRouter(ctx));
   app.use(entriesRouter(ctx));
   app.use(categoriesRouter(ctx));
   app.use(moreRouter());
