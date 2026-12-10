@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { loadConfig } from '../src/config.js';
 import { createApp } from '../src/app.js';
+import { openDb } from '../src/db/index.js';
 
 const good = {
   APP_PASSWORD_HASH: '$2a$12$' + 'a'.repeat(53),
@@ -25,7 +26,7 @@ describe('config', () => {
 
 describe('/healthz', () => {
   it('returns ok without auth', async () => {
-    const res = await request(createApp(loadConfig(good))).get('/healthz');
+    const res = await request(createApp({ config: loadConfig(good), db: openDb(':memory:'), log: () => {} })).get('/healthz');
     expect(res.status).toBe(200);
     expect(res.text).toBe('ok');
     expect(res.headers['x-powered-by']).toBeUndefined();

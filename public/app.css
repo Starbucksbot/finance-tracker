@@ -1,0 +1,137 @@
+/* Money — dark theme, mobile first. All :hover rules live in the (hover: hover) block at the end. */
+:root {
+  --bg: #121212;
+  --surface: #1e1e1e;
+  --surface-2: #272727;
+  --line: #333;
+  --text: #e8e8e8;
+  --muted: #9a9a9a;
+  --accent: #7f77dd;
+  --accent-press: #6a62c9;
+  --income: #5dcaa5;
+  --danger: #f09595;
+  --warning: #ef9f27;
+  --radius: 14px;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+  background: var(--bg);
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  font: 17px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+h1 { font-size: 28px; line-height: 1.2; font-weight: 600; margin: 0 0 8px; }
+.muted { color: var(--muted); margin: 0; }
+
+.auth, .page {
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+  padding: 24px 22px;
+}
+.auth {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.page { padding-top: 40px; }
+.page .btn { margin-top: 24px; }
+
+.logo {
+  width: 56px; height: 56px;
+  border-radius: 16px;
+  background: var(--accent);
+  color: #fff;
+  display: grid; place-items: center;
+  margin-bottom: 22px;
+}
+
+.stack { display: flex; flex-direction: column; gap: 18px; margin-top: 28px; }
+.field label { display: block; font-size: 15px; color: #c8c8c8; margin-bottom: 8px; }
+
+/* Inputs: 16px minimum so iOS doesn't zoom on focus. */
+input, textarea, select { font: inherit; font-size: 16px; color: var(--text); }
+
+.pw-row {
+  display: flex; align-items: center;
+  background: var(--surface);
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  min-height: 56px;
+}
+.pw-row:focus-within { border-color: var(--accent); }
+.pw-row.has-error { border-color: var(--danger); }
+.pw-row input {
+  flex: 1; min-width: 0;
+  height: 54px;
+  padding: 0 0 0 16px;
+  background: transparent; border: 0; outline: 0;
+  font-size: 18px;
+}
+
+.icon-btn {
+  flex: none;
+  width: 54px; height: 54px;
+  display: grid; place-items: center;
+  background: transparent; border: 0;
+  color: var(--muted);
+  border-radius: var(--radius);
+}
+.icon-btn[aria-pressed='true'] { color: var(--text); }
+
+.msg { display: flex; margin: 12px 0 0; font-size: 15px; line-height: 1.4; }
+.msg-error { color: var(--danger); }
+
+.btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%;
+  min-height: 56px;
+  padding: 0 20px;
+  border: 0; border-radius: var(--radius);
+  font: inherit; font-size: 17px; font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.btn-primary { background: var(--accent); color: #fff; }
+.btn-secondary { background: var(--surface-2); color: var(--text); }
+
+.fineprint { margin: 22px 0 0; text-align: center; font-size: 14px; color: #7a7a7a; }
+
+/* Touch: no double-tap delay, controls aren't text-selectable, instant press feedback. */
+button, a, [role='button'], input[type='submit'] { touch-action: manipulation; }
+button, [role='button'] {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+.btn, .icon-btn {
+  transition: transform 120ms var(--ease-out), background-color 120ms;
+}
+.btn:active, .icon-btn:active { transform: scale(0.97); }
+.btn-primary:active { background: var(--accent-press); }
+
+@media (prefers-reduced-motion: reduce) {
+  .btn, .icon-btn { transition: none; }
+}
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover { background: #8d86e6; }
+  .btn-secondary:hover { background: #313131; }
+  .icon-btn:hover { color: var(--text); }
+}

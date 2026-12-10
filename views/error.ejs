@@ -1,0 +1,7 @@
+<%- include('partials/head', { title, csrf: locals.csrf || '' }) %>
+<main class="page">
+  <h1><%= title %></h1>
+  <p class="muted"><%= message %></p>
+  <a class="btn btn-secondary" href="<%= locals.signedIn ? '/' : '/login' %>">Go back</a>
+</main>
+<%- include('partials/foot') %>

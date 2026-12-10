@@ -7,7 +7,15 @@ export type Db = Database.Database;
 
 /** Ordered migrations. Index + 1 == PRAGMA user_version after it ran. Append only. */
 function loadMigrations(): string[] {
-  return [readFileSync(new URL('./schema.sql', import.meta.url), 'utf8')];
+  return [
+    readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'),
+    `CREATE TABLE sessions (
+       sid     TEXT PRIMARY KEY,
+       data    TEXT NOT NULL,
+       expires INTEGER NOT NULL
+     );
+     CREATE INDEX sessions_expires ON sessions(expires);`,
+  ];
 }
 
 export function migrate(db: Db, migrations: string[] = loadMigrations()): void {

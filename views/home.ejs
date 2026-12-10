@@ -1,0 +1,10 @@
+<%- include('partials/head', { title, csrf }) %>
+<main class="page">
+  <h1>You're in</h1>
+  <p class="muted">Your money screens are coming next.</p>
+  <form method="post" action="/logout">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <button type="submit" class="btn btn-secondary">Sign out</button>
+  </form>
+</main>
+<%- include('partials/foot') %>

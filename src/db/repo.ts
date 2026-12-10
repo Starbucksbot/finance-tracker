@@ -341,6 +341,37 @@ export function createRepo(db: Db) {
         )
         .run(month, prevMonth(month)).changes;
     },
+
+    // ---- sessions (express-session store) ----
+    getSession(sid: string, nowMs: number): string | undefined {
+      const r = db
+        .prepare('SELECT data FROM sessions WHERE sid = ? AND expires > ?')
+        .get(sid, nowMs) as { data: string } | undefined;
+      return r?.data;
+    },
+
+    setSession(sid: string, data: string, expiresMs: number): void {
+      db.prepare(
+        `INSERT INTO sessions (sid, data, expires) VALUES (?, ?, ?)
+         ON CONFLICT (sid) DO UPDATE SET data = excluded.data, expires = excluded.expires`,
+      ).run(sid, data, expiresMs);
+    },
+
+    touchSession(sid: string, expiresMs: number): void {
+      db.prepare('UPDATE sessions SET expires = ? WHERE sid = ?').run(expiresMs, sid);
+    },
+
+    destroySession(sid: string): void {
+      db.prepare('DELETE FROM sessions WHERE sid = ?').run(sid);
+    },
+
+    pruneSessions(nowMs: number): number {
+      return db.prepare('DELETE FROM sessions WHERE expires <= ?').run(nowMs).changes;
+    },
+
+    clearSessions(): number {
+      return db.prepare('DELETE FROM sessions').run().changes;
+    },
   };
 }
 

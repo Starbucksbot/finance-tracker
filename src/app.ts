@@ -1,11 +1,103 @@
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { join } from 'node:path';
+import { csrfProtection, requireLogin, sessionMiddleware } from './auth.js';
 import type { Config } from './config.js';
+import type { Db } from './db/index.js';
+import { createRepo } from './db/repo.js';
+import { loginRouter } from './routes/login.js';
+import { overviewRouter } from './routes/overview.js';
 
-export function createApp(_config: Config): express.Express {
+export interface AppDeps {
+  config: Config;
+  db: Db;
+  log?: (msg: string) => void;
+  /** Pause after a failed login. Default 300 ms; tests pass 0. */
+  failDelayMs?: number;
+  now?: () => number;
+  /** Folder holding views/ and public/. Default: the working directory. */
+  rootDir?: string;
+}
+
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'none'",
+  "object-src 'none'",
+].join('; ');
+
+export function createApp(
+  deps: AppDeps,
+  /** Test hook: mount extra routes before the login wall. */
+  extra?: (app: express.Express) => void,
+): express.Express {
+  const { config, db } = deps;
+  const log = deps.log ?? ((m: string) => console.log(m));
+  const rootDir = deps.rootDir ?? process.cwd();
+  const repo = createRepo(db);
+
   const app = express();
   app.disable('x-powered-by');
-  app.get('/healthz', (_req, res) => {
-    res.type('text/plain').send('ok');
+  // Exactly one proxy hop (Tailscale Funnel → loopback publish). Safe only while the
+  // container port is published on 127.0.0.1 only.
+  app.set('trust proxy', 1);
+  app.set('view engine', 'ejs');
+  app.set('views', join(rootDir, 'views'));
+
+  app.use((_req, res, next) => {
+    res.set({
+      'Content-Security-Policy': CSP,
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+    });
+    if (config.NODE_ENV === 'production') {
+      res.set('Strict-Transport-Security', 'max-age=31536000');
+    }
+    next();
   });
+
+  app.use(express.static(join(rootDir, 'public'), { index: false, maxAge: '1h' }));
+
+  app.get('/healthz', (_req, res) => {
+    res.set('Cache-Control', 'no-store').type('text/plain').send('ok');
+  });
+
+  app.use((_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+  app.use(sessionMiddleware(config, repo, deps.now ?? Date.now));
+  app.use(express.urlencoded({ extended: false, limit: '10kb' }));
+  app.use(csrfProtection);
+
+  app.use(loginRouter({ config, log, failDelayMs: deps.failDelayMs ?? 300 }));
+  extra?.(app);
+
+  app.use(requireLogin);
+  app.use(overviewRouter());
+
+  app.use((req, res) => {
+    res.status(404).render('error', {
+      title: 'Not found',
+      message: "We couldn't find that page.",
+      csrf: res.locals['csrf'] ?? '',
+      signedIn: Boolean(req.session.authed),
+    });
+  });
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    log(`error: ${err instanceof Error ? err.message : String(err)}`);
+    res.status(500).render('error', {
+      title: 'Something went wrong',
+      message: 'Something went wrong on our side. Try again in a moment.',
+      csrf: '',
+    });
+  });
+
   return app;
 }
