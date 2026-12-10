@@ -34,7 +34,13 @@ function promptHidden(question: string): Promise<string> {
   });
 }
 
-const first = await promptHidden('Password: ');
+let first: string;
+try {
+  first = await promptHidden('Password: ');
+} catch (err) {
+  console.error((err as Error).message);
+  process.exit(1);
+}
 if (first.length < 8 || first.length > MAX) {
   console.error(`Use 8–${MAX} characters.`);
   process.exit(1);

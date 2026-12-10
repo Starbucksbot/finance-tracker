@@ -1,0 +1,20 @@
+name: finance
+services:
+  finance:
+    build: .
+    image: finance-tracker:latest
+    container_name: finance
+    env_file: .env
+    ports:
+      - '127.0.0.1:5070:5070'   # loopback only; Funnel is the only way in from outside
+    volumes:
+      - ./data:/app/data
+    networks: [finance]
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: '10m', max-file: '3' } }
+networks:
+  finance: {}

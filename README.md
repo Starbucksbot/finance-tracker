@@ -1,0 +1,167 @@
+# Money — a small finance tracker for two
+
+Income and expenses with categories, monthly totals, per-category budgets, two charts and
+CSV export. Built mobile-first (add it to your phone's home screen), dark theme, US dollars.
+Two people share one password. No accounts, no cloud: one container, one SQLite file.
+
+**Stack:** Node.js 22, TypeScript, Express 4, EJS, htmx, better-sqlite3, Chart.js.
+
+## What's in it
+
+| Screen | What it does |
+|---|---|
+| Overview | Month picker, Income / Spent / Left over, donut of spending by category, 12-month bars |
+| Entries | Add, edit, delete (with a confirmation). Expense/Income toggle filters the category chips |
+| Budgets | A limit per spending category per month, a progress bar (green under 80 %, amber to 100 %, red over), "copy last month" |
+| Categories | Add, rename, recolor, hide (past entries are kept) |
+| Export | Pick months, download a CSV |
+
+All money is stored as integer cents. The currency symbol comes from `CURRENCY` (default `USD`).
+
+## Run it on your computer
+
+```bash
+npm install
+cp .env.example .env
+```
+
+Edit `.env`:
+
+- `NODE_ENV=development`
+- `DB_PATH=./data/finance.db` and `BACKUP_DIR=./data/backups`
+- `SESSION_SECRET=` the output of `openssl rand -hex 32`
+- `APP_PASSWORD_HASH=` from `npm run hash-password` (it asks for the password twice, hidden,
+  and prints a line to paste. Keep the single quotes around the hash.)
+
+```bash
+npm run dev          # http://localhost:5070
+npm test             # Vitest + supertest
+npm run typecheck
+npm run build        # compiles to dist/
+```
+
+## Put it on the home server
+
+Do these on the home server as your normal sudo user. Never paste secrets into chat.
+
+1. **Copy the project to the server.** From your computer:
+   ```bash
+   rsync -av --exclude node_modules --exclude data --exclude .env --exclude dist \
+     ~/Documents/finance-tracker/ <server>:/tmp/finance/
+   ```
+   then on the server:
+   ```bash
+   sudo mkdir -p /opt/finance && sudo rsync -a /tmp/finance/ /opt/finance/ && sudo chown -R $USER: /opt/finance
+   ```
+2. **Create the data folder** (the container runs as user id 1000):
+   ```bash
+   mkdir -p /opt/finance/data/backups && sudo chown -R 1000:1000 /opt/finance/data
+   ```
+3. **Make the secrets file:**
+   ```bash
+   cd /opt/finance && cp .env.example .env && chmod 600 .env
+   ```
+4. **Session secret:** run `openssl rand -hex 32` and paste the output after `SESSION_SECRET=`
+   in `.env` (`nano .env`).
+5. **Password hash:**
+   ```bash
+   docker compose run --rm finance node dist/tools/hash-password.js
+   ```
+   (this needs the image built first: run step 7 once, or use `npm run hash-password` on your
+   computer). Type the password you will use, twice. Paste the printed
+   `APP_PASSWORD_HASH='$2b$12$…'` line into `.env`, replacing the empty one. Keep the single
+   quotes because of the `$` signs.
+6. **Set `TZ` and `CURRENCY`** in `.env`. `TZ` decides where month boundaries and "today" fall.
+7. **Build and start:**
+   ```bash
+   docker compose up -d --build
+   ```
+   `docker compose ps` should show `healthy` within about 30 seconds, and
+   `curl -s http://127.0.0.1:5070/healthz` prints `ok`.
+8. **Allow Funnel for this machine** (once): Tailscale admin console → Access controls → make
+   sure the `funnel` node attribute covers this machine. The CLI prints a link the first
+   time if it is missing.
+9. **Publish it:**
+   ```bash
+   sudo tailscale funnel --bg --https=8444 http://127.0.0.1:5070
+   ```
+   Port 8444 leaves any other Serve/Funnel ports on this machine untouched.
+10. **Get the address:** `tailscale funnel status` shows `https://<machine>.<tailnet>.ts.net:8444`.
+    Open it on your phone off Wi-Fi to confirm the login page loads over HTTPS.
+11. **Give it to her privately** (address and password in person or in a private message).
+    On her phone: open it → Share → Add to Home Screen.
+
+### Day to day
+
+- **Update:** copy the new code over (step 1), then
+  `cd /opt/finance && docker compose up -d --build`. Data and `.env` are untouched.
+- **Turn it off from the internet:** `sudo tailscale funnel --https=8444 off` (the app keeps
+  running locally). Stop entirely: `docker compose down`.
+- **Change the password:** repeat step 5, then `docker compose up -d`. Existing sessions stay
+  valid until they expire. Sign everyone out with
+  `docker compose exec finance node dist/tools/clear-sessions.js`.
+- **Logs:** `docker compose logs -f`. Logins (success and failure, with IP) and errors are
+  logged. Passwords and request bodies are not.
+
+## Backups
+
+Every night at `BACKUP_HOUR_UTC` (default 03:00 UTC) the app copies its database to
+`data/backups/finance-YYYY-MM-DD.db` using SQLite's online backup, which is consistent while the
+app runs. The newest `BACKUP_KEEP` (default 30) are kept. It also makes one at startup if
+today's is missing. A failed backup is logged and never stops the app.
+
+**Restore:**
+
+```bash
+cd /opt/finance
+docker compose down
+cp data/backups/finance-YYYY-MM-DD.db data/finance.db
+sudo chown 1000:1000 data/finance.db
+docker compose up -d
+```
+
+Backups sit on the same disk as the data. Copy `data/backups` to another disk or computer
+once in a while.
+
+## Security, in short
+
+- Login is public on the internet, so: bcrypt password hash, 5 failed tries per IP per
+  15 minutes, 20 failed tries per hour for everyone, a short pause after each failure.
+- Session cookie is `HttpOnly`, `SameSite=Strict`, `Secure` in production, 30 days, stored in
+  the database (a restart doesn't sign you out).
+- CSRF token on every form and htmx request. Strict Content-Security-Policy: no inline
+  scripts or styles, htmx and Chart.js are served from this app, not a CDN.
+- `trust proxy` is set to exactly one hop. **That is only safe while the port stays published
+  on `127.0.0.1` only** (it is in `docker-compose.yml`; don't change it to `0.0.0.0`).
+- CSV export guards against spreadsheet formula injection (cells starting with `=`, `+`, `-`,
+  `@`, tab or CR get a leading `'`).
+- The container runs as a non-root user with a read-only filesystem. Only `data/` and `/tmp`
+  are writable.
+
+## Configuration
+
+See [.env.example](.env.example). The app refuses to start if a value is missing or invalid
+and says which one.
+
+| Variable | Meaning |
+|---|---|
+| `PORT` | Port inside the container (default 5070) |
+| `DB_PATH`, `BACKUP_DIR` | Where the database and backups live |
+| `BACKUP_KEEP`, `BACKUP_HOUR_UTC` | How many backups to keep, and when to make one |
+| `APP_PASSWORD_HASH` | bcrypt hash of the shared password |
+| `SESSION_SECRET` | At least 32 characters |
+| `SESSION_TTL_DAYS` | How long a sign-in lasts |
+| `CURRENCY` | 3-letter code, default `USD` |
+| `TZ` | Time zone for "today" and month boundaries |
+
+## Project layout
+
+```
+src/        app.ts, auth.ts, backup.ts, csv.ts, money.ts, months.ts, db/, routes/
+views/      EJS pages and partials
+public/     app.css, app.js, charts.js, icons
+tools/      hash-password.ts, clear-sessions.ts
+tests/      Vitest + supertest
+```
+
+All SQL lives in `src/db/repo.ts`. Page behaviour lives in `public/app.js` (no inline scripts).
