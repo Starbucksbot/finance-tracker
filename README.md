@@ -1,8 +1,9 @@
-# Money — a small finance tracker for two
+# Money — a small personal finance tracker for a household
 
 Income and expenses with categories, monthly totals, per-category budgets, two charts and
 CSV export. Built mobile-first (add it to your phone's home screen), dark theme, US dollars.
-Two people share one password. No accounts, no cloud: one container, one SQLite file.
+Each person has their own account and sees only their own money. No cloud: one container,
+one SQLite file, one Tailscale Funnel address for everyone.
 
 **Stack:** Node.js 22, TypeScript, Express 4, EJS, htmx, better-sqlite3, Chart.js.
 
@@ -30,10 +31,11 @@ Edit `.env`:
 - `NODE_ENV=development`
 - `DB_PATH=./data/finance.db` and `BACKUP_DIR=./data/backups`
 - `SESSION_SECRET=` the output of `openssl rand -hex 32`
-- `APP_PASSWORD_HASH=` from `npm run hash-password` (it asks for the password twice, hidden,
-  and prints a line to paste. Keep the single quotes around the hash.)
+
+Then make an account (it asks for a sign-in name, a display name and a hidden password):
 
 ```bash
+npm run users -- add
 npm run dev          # http://localhost:5070
 npm test             # Vitest + supertest
 npm run typecheck
@@ -77,48 +79,62 @@ Do these on the home server as your normal sudo user. Never paste secrets into c
    ```
 4. **Session secret:** run `openssl rand -hex 32` and paste the output after `SESSION_SECRET=`
    in `.env` (`nano .env`).
-5. **Password hash:**
-   ```bash
-   docker compose run --rm finance node dist/tools/hash-password.js
-   ```
-   (this needs the image built first: run step 7 once, or use `npm run hash-password` on your
-   computer). Type the password you will use, twice. Paste the printed
-   `APP_PASSWORD_HASH='$2b$12$…'` line into `.env`, replacing the empty one. Keep the single
-   quotes because of the `$` signs.
-6. **Set `TZ` and `CURRENCY`** in `.env`. Leave `NODE_ENV=production`: it turns on the
+5. **Set `TZ` and `CURRENCY`** in `.env`. Leave `NODE_ENV=production`: it turns on the
    `Secure` cookie and HSTS. `TZ` decides where month boundaries and "today" fall.
-7. **Build and start:**
+6. **Build and start:**
    ```bash
    docker compose up -d --build
    ```
    `docker compose ps` should show `healthy` within about 30 seconds, and
    `curl -s http://127.0.0.1:5070/healthz` prints `ok`.
+7. **Make the accounts**, one per person. Each run asks for a sign-in name (like `sam`), the
+   name to show in the app, and a password (typed twice, hidden):
+   ```bash
+   docker compose exec finance node dist/tools/users.js add
+   ```
+   Run it three times. The **first** account you make keeps anything already in the app; the
+   others start empty with the starter categories. Best if each person types their own
+   password; otherwise pick one and let them change it later (see "Day to day").
+   `docker compose exec finance node dist/tools/users.js list` shows who exists.
 8. **Allow Funnel for this machine** (once): Tailscale admin console → Access controls → make
    sure the `funnel` node attribute covers this machine. The CLI prints a link the first
    time if it is missing.
-9. **Publish it:**
+9. **Pick the public port.** Funnel only accepts **443, 8443 or 10000**. See what's taken:
    ```bash
-   sudo tailscale funnel --bg --https=8444 http://127.0.0.1:5070
+   tailscale funnel status
    ```
-   Port 8444 leaves any other Serve/Funnel ports on this machine untouched.
-10. **Get the address:** `tailscale funnel status` shows `https://<machine>.<tailnet>.ts.net:8444`.
+   Use one that isn't listed. The steps below use 8443.
+10. **Publish it:**
+    ```bash
+    sudo tailscale funnel --bg --https=8443 http://127.0.0.1:5070
+    ```
+11. **Get the address:** `tailscale funnel status` shows `https://<machine>.<tailnet>.ts.net:8443`.
     Open it on your phone off Wi-Fi to confirm the login page loads over HTTPS.
-11. **Give it to her privately** (address and password in person or in a private message).
-    On her phone: open it → Share → Add to Home Screen.
+12. **Give everyone the address and their own sign-in name** (in person or a private message).
+    On each phone: open it → sign in → Share → Add to Home Screen. One address for everyone;
+    the name you sign in with decides whose money you see.
 
 ### Day to day
 
 - **Update:** copy the new code over (step 1), then
   `cd /opt/finance && docker compose up -d --build`. Data and `.env` are untouched.
-- **Turn it off from the internet:** `sudo tailscale funnel --https=8444 off` (the app keeps
+- **Turn it off from the internet:** `sudo tailscale funnel --https=8443 off` (the app keeps
   running locally). Stop entirely: `docker compose down`.
-- **Change the password:** repeat step 5, then `docker compose up -d`. Existing sessions stay
-  valid until they expire. Sign everyone out with
-  `docker compose exec finance node dist/tools/clear-sessions.js`.
+- **Accounts** (`docker compose exec finance node dist/tools/users.js …`):
+
+  | Command | Does |
+  |---|---|
+  | `add` | Make a new account |
+  | `list` | Show accounts and how many entries each has |
+  | `password sam` | New password for sam; signs sam out on every phone |
+  | `signout sam` | Sign sam out everywhere (lost phone) |
+  | `remove sam` | Delete sam and **all** of sam's data (asks you to type the name again) |
+
+  Sign everyone out at once: `docker compose exec finance node dist/tools/clear-sessions.js`.
 - **If it won't start:** `docker compose logs` says why in one line (a missing `.env` value,
   or "Cannot open the database … sudo chown -R 1000:1000 data").
-- **Logs:** `docker compose logs -f`. Logins (success and failure, with IP) and errors are
-  logged. Passwords and request bodies are not.
+- **Logs:** `docker compose logs -f`. Logins (success and failure, with name and IP) and errors
+  are logged. Passwords and request bodies are not.
 
 ## Backups
 
@@ -146,8 +162,12 @@ once in a while.
 
 ## Security, in short
 
-- Login is public on the internet, so: bcrypt password hash, 5 failed tries per IP per
-  15 minutes, 20 failed tries per hour for everyone, a short pause after each failure.
+- Login is public on the internet, so: a bcrypt hash per account (passwords are never stored),
+  5 failed tries per IP per 15 minutes, 20 failed tries per hour for everyone, a short pause
+  after each failure. A wrong name and a wrong password get the same answer in the same time,
+  so the page doesn't reveal which names exist.
+- Accounts are walled off in the database layer: every query is limited to the signed-in
+  account and refuses to run without one. Tests try to read, edit and delete across accounts.
 - Session cookie is `HttpOnly`, `SameSite=Strict`, `Secure` in production, 30 days, stored in
   the database (a restart doesn't sign you out).
 - CSRF token on every form and htmx request. Strict Content-Security-Policy: no inline
@@ -172,7 +192,6 @@ and says which one.
 | `PORT` | Port inside the container (default 5070) |
 | `DB_PATH`, `BACKUP_DIR` | Where the database and backups live |
 | `BACKUP_KEEP`, `BACKUP_HOUR_UTC` | How many backups to keep, and when to make one |
-| `APP_PASSWORD_HASH` | bcrypt hash of the shared password |
 | `SESSION_SECRET` | At least 32 characters |
 | `SESSION_TTL_DAYS` | How long a sign-in lasts |
 | `CURRENCY` | 3-letter code, default `USD` |
@@ -184,7 +203,7 @@ and says which one.
 src/        app.ts, auth.ts, backup.ts, csv.ts, money.ts, months.ts, db/, routes/
 views/      EJS pages and partials
 public/     app.css, app.js, charts.js, icons
-tools/      hash-password.ts, clear-sessions.ts
+tools/      users.ts (accounts), clear-sessions.ts
 tests/      Vitest + supertest
 ```
 

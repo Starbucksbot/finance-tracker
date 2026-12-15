@@ -13,8 +13,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "hash-password": "tsx tools/hash-password.ts",
-    "verify": "bash scripts/verify.sh"
+    "verify": "bash scripts/verify.sh",
+    "users": "tsx tools/users.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

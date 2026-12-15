@@ -4,7 +4,7 @@ import { signIn } from './helpers.js';
 
 async function setup() {
   const s = await signIn();
-  const repo = createRepo(s.db);
+  const repo = createRepo(s.db, s.userId);
   const cat = (name: string) => repo.listCategories({ includeArchived: true }).find((c) => c.name === name)!;
   const good = (over: Record<string, string> = {}) => ({
     type: 'expense', amount: '12.50', date: '2026-03-14', categoryId: String(cat('Groceries').id), note: 'Milk', month: '2026-03', ...over,

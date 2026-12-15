@@ -1,10 +1,11 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { join } from 'node:path';
 import { formatCents } from './money.js';
 import { csrfProtection, requireLogin, sessionMiddleware } from './auth.js';
 import type { Config } from './config.js';
 import type { Db } from './db/index.js';
-import { createRepo } from './db/repo.js';
+import { createAuthRepo, createRepo } from './db/repo.js';
 import { loginRouter } from './routes/login.js';
 import { overviewRouter } from './routes/overview.js';
 import { entriesRouter } from './routes/entries.js';
@@ -45,7 +46,16 @@ export function createApp(
   const { config, db } = deps;
   const log = deps.log ?? ((m: string) => console.log(m));
   const rootDir = deps.rootDir ?? process.cwd();
-  const repo = createRepo(db);
+  const authRepo = createAuthRepo(db);
+  // Each signed-in request runs inside `signedIn.run(userId, …)`. The data repo reads the
+  // account from there for every query and refuses to run without one, so a route can't
+  // reach another person's data even by mistake.
+  const signedIn = new AsyncLocalStorage<number>();
+  const repo = createRepo(db, () => {
+    const id = signedIn.getStore();
+    if (id === undefined) throw new Error('data access outside a signed-in request');
+    return id;
+  });
 
   const app = express();
   app.disable('x-powered-by');
@@ -100,11 +110,11 @@ export function createApp(
     res.set('Cache-Control', 'no-store');
     next();
   });
-  app.use(sessionMiddleware(config, repo, deps.now ?? Date.now));
+  app.use(sessionMiddleware(config, authRepo, deps.now ?? Date.now));
   app.use(express.urlencoded({ extended: false, limit: '10kb' }));
   app.use(csrfProtection);
 
-  app.use(loginRouter({ config, log, failDelayMs: deps.failDelayMs ?? 300 }));
+  app.use(loginRouter({ authRepo, log, failDelayMs: deps.failDelayMs ?? 300 }));
   extra?.(app);
 
   const symbol = formatCents(0, config.CURRENCY).replace(/[\d.,\s]/g, '');
@@ -114,10 +124,11 @@ export function createApp(
     next();
   });
 
-  app.use(requireLogin);
+  app.use(requireLogin(authRepo));
   app.use((_req, res, next) => {
     res.locals['signedIn'] = true;
-    next();
+    const user = res.locals['user'] as { id: number };
+    signedIn.run(user.id, next);
   });
   const ctx: RouteCtx = { config, repo, now: deps.now ?? Date.now };
   app.use(overviewRouter(ctx));
@@ -127,12 +138,12 @@ export function createApp(
   app.use(categoriesRouter(ctx));
   app.use(moreRouter());
 
-  app.use((req, res) => {
+  app.use((_req, res) => {
     res.status(404).render('error', {
       title: 'Not found',
       message: "We couldn't find that page.",
       csrf: res.locals['csrf'] ?? '',
-      signedIn: Boolean(req.session.authed),
+      signedIn: Boolean(res.locals['user']),
     });
   });
 

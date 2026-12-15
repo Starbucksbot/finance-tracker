@@ -69,7 +69,7 @@ h1 { font-size: 28px; line-height: 1.2; font-weight: 600; margin: 0 0 8px; }
 }
 
 .stack { display: flex; flex-direction: column; gap: 18px; margin-top: 28px; }
-.field label { display: block; font-size: 15px; color: #c8c8c8; margin-bottom: 8px; }
+.login-field label { display: block; font-size: 15px; color: #c8c8c8; margin-bottom: 8px; }
 
 /* Inputs: 16px minimum so iOS doesn't zoom on focus. */
 input, textarea, select { font: inherit; font-size: 16px; color: var(--text); }
@@ -82,6 +82,19 @@ input, textarea, select { font: inherit; font-size: 16px; color: var(--text); }
   min-height: 56px;
 }
 .pw-row:focus-within { border-color: var(--accent); }
+/* Name field on the login page: same look as the password row. */
+.field-input {
+  display: block; width: 100%;
+  height: 56px; padding: 0 16px;
+  background: var(--surface);
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 18px;
+}
+.field-input:focus { outline: 0; border-color: var(--accent); }
+.field-input[aria-invalid='true'] { border-color: var(--danger); }
+.signed-in { color: var(--muted); margin: 0 0 16px; }
+.signed-in strong { color: var(--text); font-weight: 600; }
 .pw-row.has-error { border-color: var(--danger); }
 .pw-row input {
   flex: 1; min-width: 0;

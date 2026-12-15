@@ -5,7 +5,6 @@ import { createApp } from '../src/app.js';
 import { openDb } from '../src/db/index.js';
 
 const good = {
-  APP_PASSWORD_HASH: '$2a$12$' + 'a'.repeat(53),
   SESSION_SECRET: 'x'.repeat(32),
 };
 
@@ -16,7 +15,7 @@ describe('config', () => {
     expect(c.PORT).toBe(5070);
   });
   it('fails fast on missing secrets', () => {
-    expect(() => loadConfig({})).toThrow(/APP_PASSWORD_HASH/);
+    expect(() => loadConfig({})).toThrow(/SESSION_SECRET/);
   });
   it('rejects short session secret and bad TZ', () => {
     expect(() => loadConfig({ ...good, SESSION_SECRET: 'short' })).toThrow(/SESSION_SECRET/);

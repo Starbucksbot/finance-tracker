@@ -53,7 +53,7 @@ describe('GET /export.csv', () => {
 
   it('downloads the range, oldest first, with the right headers', async () => {
     const s = await signIn();
-    const repo = createRepo(s.db);
+    const repo = createRepo(s.db, s.userId);
     const id = (n: string) => repo.listCategories().find((c) => c.name === n)!.id;
     repo.createEntry({ date: '2026-03-02', amountCents: 2500, categoryId: id('Groceries'), note: 'b, "x"' });
     repo.createEntry({ date: '2026-01-15', amountCents: 320000, categoryId: id('Salary'), note: '=evil()' });
@@ -96,7 +96,7 @@ describe('GET /export.csv', () => {
 describe('Export page', () => {
   it('shows pickers, quick picks and a live summary; More links to it', async () => {
     const s = await signIn();
-    const repo = createRepo(s.db);
+    const repo = createRepo(s.db, s.userId);
     repo.createEntry({ date: '2026-03-02', amountCents: 100, categoryId: 1, note: '' });
     expect((await s.get('/more')).text).toContain('href="/export"');
     const html = (await s.get('/export?from=2026-01&to=2026-03')).text;
@@ -114,7 +114,7 @@ describe('Export page', () => {
 
   it('summary fragment: counts, wording, and a friendly range error', async () => {
     const s = await signIn();
-    const repo = createRepo(s.db);
+    const repo = createRepo(s.db, s.userId);
     for (const d of ['2026-03-02', '2026-03-03', '2026-02-01']) repo.createEntry({ date: d, amountCents: 100, categoryId: 1, note: '' });
     const frag = await s.get('/export/summary?from=2026-03&to=2026-03', true);
     expect(frag.text).toContain('2 entries');

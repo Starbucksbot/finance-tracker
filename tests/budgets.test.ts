@@ -5,7 +5,7 @@ import { signIn } from './helpers.js';
 
 async function setup() {
   const s = await signIn();
-  const repo = createRepo(s.db);
+  const repo = createRepo(s.db, s.userId);
   const id = (name: string) => repo.listCategories().find((c) => c.name === name)!.id;
   const spend = (date: string, cents: number, name: string) =>
     repo.createEntry({ date, amountCents: cents, categoryId: id(name), note: '' });

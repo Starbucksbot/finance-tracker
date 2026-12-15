@@ -1,34 +1,39 @@
 import { Router, type Request, type Response } from 'express';
-import type { Config } from '../config.js';
+import type { AuthRepo } from '../db/repo.js';
 import {
   loginLimiters,
   newCsrfToken,
+  normalizeUsername,
   TOO_MANY_MESSAGE,
-  verifyPassword,
+  verifyLogin,
   WRONG_PASSWORD_MESSAGE,
 } from '../auth.js';
 
 interface Deps {
-  config: Config;
+  authRepo: AuthRepo;
   log: (msg: string) => void;
   failDelayMs: number;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-export function loginRouter({ config, log, failDelayMs }: Deps): Router {
+/** Usernames go to the log only if they're plausible, never what someone pasted in. */
+const logName = (v: string): string => (/^[a-z0-9._-]{1,32}$/.test(v) ? v : '?');
+
+export function loginRouter({ authRepo, log, failDelayMs }: Deps): Router {
   const router = Router();
 
   const renderLogin = (req: Request, res: Response, status: number, error?: string): void => {
     res.status(status).render('login', {
       title: 'Sign in',
       error: error ?? '',
+      username: normalizeUsername((req.body as Record<string, unknown> | undefined)?.['username']).slice(0, 32),
       csrf: req.session.csrf ?? '',
     });
   };
 
   router.get('/login', (req, res) => {
-    if (req.session.authed) return res.redirect(302, '/');
+    if (req.session.userId !== undefined) return res.redirect(302, '/');
     renderLogin(req, res, 200);
   });
 
@@ -40,20 +45,21 @@ export function loginRouter({ config, log, failDelayMs }: Deps): Router {
     }),
     async (req, res, next) => {
       try {
-        const password = (req.body as Record<string, unknown>)['password'];
-        const ok = await verifyPassword(password, config.APP_PASSWORD_HASH);
-        if (!ok) {
-          log(`login failed ip=${req.ip}`);
+        const body = req.body as Record<string, unknown>;
+        const name = normalizeUsername(body['username']);
+        const user = await verifyLogin(authRepo, name, body['password']);
+        if (!user) {
+          log(`login failed user=${logName(name)} ip=${req.ip}`);
           await sleep(failDelayMs);
           return renderLogin(req, res, 401, WRONG_PASSWORD_MESSAGE);
         }
         req.session.regenerate((err) => {
           if (err) return next(err);
-          req.session.authed = true;
+          req.session.userId = user.id;
           req.session.csrf = newCsrfToken();
           req.session.save((saveErr) => {
             if (saveErr) return next(saveErr);
-            log(`login ok ip=${req.ip}`);
+            log(`login ok user=${user.username} ip=${req.ip}`);
             res.redirect(302, '/');
           });
         });

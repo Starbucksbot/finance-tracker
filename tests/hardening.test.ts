@@ -80,7 +80,7 @@ describe('sessions from strangers', () => {
     const { app } = makeApp();
     const { token, cookie: c } = await loginPage(app);
     const res = await request(app).post('/login').set('Cookie', c).type('form')
-      .send({ _csrf: token, password: 'correct horse battery' });
+      .send({ _csrf: token, username: 'me', password: 'correct horse battery' });
     const exp = /Expires=([^;]+)/.exec(cookieOf(res) ?? '')?.[1] as string;
     const days = (new Date(exp).getTime() - Date.now()) / 86_400_000;
     expect(days).toBeGreaterThan(29);

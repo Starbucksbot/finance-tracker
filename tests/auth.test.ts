@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { createRepo } from '../src/db/repo.js';
+import { createAuthRepo } from '../src/db/repo.js';
 import { attempt, cookieOf, csrfFrom, loginPage, makeApp, PASSWORD } from './helpers.js';
 
 describe('login', () => {
@@ -8,7 +8,7 @@ describe('login', () => {
     const { app } = makeApp();
     const { res } = await attempt(app, 'nope');
     expect(res.status).toBe(401);
-    expect(res.text).toContain("That password isn&#39;t right");
+    expect(res.text).toContain("That name or password isn&#39;t right");
   });
 
   it('right password → redirect + cookie HttpOnly; SameSite=Strict', async () => {
@@ -37,7 +37,7 @@ describe('login', () => {
   it('session id changes on login; the old one stops working', async () => {
     const { app } = makeApp();
     const { cookie: before, token } = await loginPage(app);
-    const res = await request(app).post('/login').set('Cookie', before).type('form').send({ _csrf: token, password: PASSWORD });
+    const res = await request(app).post('/login').set('Cookie', before).type('form').send({ _csrf: token, username: 'me', password: PASSWORD });
     const after = (cookieOf(res) ?? '').split(';')[0] as string;
     expect(after).not.toBe(before);
     expect((await request(app).get('/').set('Cookie', before)).status).toBe(302);
@@ -60,7 +60,7 @@ describe('login', () => {
     const cookie = (cookieOf(res) ?? '').split(';')[0] as string;
     const { app: app2 } = makeApp(); // fresh db would not know it…
     expect((await request(app2).get('/').set('Cookie', cookie)).status).toBe(302);
-    expect(createRepo(db).clearSessions()).toBe(1); // …but this db has exactly one
+    expect(createAuthRepo(db).clearSessions()).toBe(1); // …but this db has exactly one
   });
 
   it('sessions expire', async () => {
@@ -206,6 +206,7 @@ describe('headers', () => {
     const { app, logs } = makeApp();
     await attempt(app, 'secret-guess', '4.4.4.4');
     await attempt(app, PASSWORD, '4.4.4.4');
-    expect(logs).toEqual(['login failed ip=4.4.4.4', 'login ok ip=4.4.4.4']);
+    expect(logs).toEqual(['login failed user=me ip=4.4.4.4', 'login ok user=me ip=4.4.4.4']);
+    expect(logs.join(' ')).not.toContain('secret-guess');
   });
 });

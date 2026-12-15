@@ -4,11 +4,12 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import session from 'express-session';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import type { Config } from './config.js';
-import type { Repo } from './db/repo.js';
+import type { AuthRepo, User } from './db/repo.js';
 
 declare module 'express-session' {
   interface SessionData {
-    authed?: boolean;
+    /** The signed-in account. */
+    userId?: number;
     csrf?: string;
   }
 }
@@ -21,7 +22,12 @@ export const MAX_PASSWORD_LENGTH = 200;
  */
 export const LOGIN_PAGE_SESSION_MS = 2 * 60 * 60 * 1000;
 export const TOO_MANY_MESSAGE = 'Too many attempts. Try again later.';
-export const WRONG_PASSWORD_MESSAGE = "That password isn't right. Try again.";
+export const WRONG_PASSWORD_MESSAGE = "That name or password isn't right. Try again.";
+
+/** Lowercase letters, digits, dot, dash, underscore; 2–32 characters. */
+export const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{1,31}$/;
+export const normalizeUsername = (v: unknown): string =>
+  typeof v === 'string' ? v.normalize('NFKC').trim().toLowerCase() : '';
 
 // ---------- password ----------
 
@@ -32,13 +38,29 @@ export async function verifyPassword(plain: unknown, hash: string): Promise<bool
   return bcrypt.compare(plain, hash);
 }
 
+export const BCRYPT_COST = 12;
+export const hashPassword = (plain: string): Promise<string> => bcrypt.hash(plain, BCRYPT_COST);
+
+// Compared against when the name doesn't exist, so a wrong name takes as long as a wrong
+// password and the login page doesn't reveal which names are real.
+let dummyHash: Promise<string> | undefined;
+
+/** The account for this name and password, or undefined. Same timing either way. */
+export async function verifyLogin(repo: AuthRepo, username: unknown, password: unknown): Promise<User | undefined> {
+  const name = normalizeUsername(username);
+  const user = USERNAME_RE.test(name) ? repo.getUserByUsername(name) : undefined;
+  dummyHash ??= bcrypt.hash('not-a-real-password', BCRYPT_COST);
+  const ok = await verifyPassword(password, user?.passwordHash ?? (await dummyHash));
+  return ok ? user : undefined;
+}
+
 // ---------- session store (SQLite, via repo) ----------
 
 export class SqliteSessionStore extends session.Store {
   private timer: NodeJS.Timeout;
 
   constructor(
-    private repo: Repo,
+    private repo: AuthRepo,
     private ttlMs: number,
     private now: () => number = Date.now,
   ) {
@@ -90,7 +112,7 @@ export class SqliteSessionStore extends session.Store {
   }
 }
 
-export function sessionMiddleware(config: Config, repo: Repo, now: () => number): RequestHandler {
+export function sessionMiddleware(config: Config, repo: AuthRepo, now: () => number): RequestHandler {
   const ttlMs = config.SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
   return session({
     name: 'fin.sid',
@@ -133,14 +155,26 @@ export function loginLimiters(onLimited: RequestHandler): RequestHandler[] {
 
 // ---------- login required ----------
 
-export const requireLogin: RequestHandler = (req, res, next) => {
-  if (req.session.authed) return next();
+/** Lets signed-in people through and puts their account in `res.locals.user`. */
+export function requireLogin(repo: AuthRepo): RequestHandler {
+  return (req, res, next) => {
+    const user = req.session.userId === undefined ? undefined : repo.getUser(req.session.userId);
+    if (user) {
+      res.locals['user'] = { id: user.id, username: user.username, displayName: user.displayName };
+      return next();
+    }
+    if (req.session.userId !== undefined) delete req.session.userId; // account was removed
+    sendToLogin(req, res);
+  };
+}
+
+function sendToLogin(req: Request, res: Response): void {
   if (req.get('HX-Request')) {
     res.set('HX-Redirect', '/login').status(401).type('text/plain').send('Sign in required');
     return;
   }
   res.redirect(302, '/login');
-};
+}
 
 // ---------- CSRF ----------
 
@@ -163,7 +197,7 @@ function tokensMatch(a: string, b: string): boolean {
  */
 export const csrfProtection: RequestHandler = (req: Request, res: Response, next: NextFunction) => {
   if (SAFE_METHODS.has(req.method)) {
-    if (req.session.authed) {
+    if (req.session.userId !== undefined) {
       req.session.csrf ??= newCsrfToken();
     } else if (req.path === '/login') {
       req.session.csrf ??= newCsrfToken();

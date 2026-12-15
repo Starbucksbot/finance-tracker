@@ -4,15 +4,21 @@
     <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8V5a1 1 0 0 0-1-1H6a2 2 0 0 0 0 4h12a1 1 0 0 1 1 1v3m0 4v3a1 1 0 0 1-1 1H6a2 2 0 0 1-2-2V6"/><path d="M20 12v4h-4a2 2 0 0 1 0-4h4"/></svg>
   </div>
   <h1>Welcome back</h1>
-  <p class="muted">Enter your password to see your money.</p>
+  <p class="muted">Sign in to see your money.</p>
 
   <form method="post" action="/login" class="stack">
     <input type="hidden" name="_csrf" value="<%= csrf %>">
-    <div class="field">
+    <div class="login-field">
+      <label for="username">Your name</label>
+      <input id="username" name="username" class="field-input" type="text" value="<%= username %>"
+             autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"
+             maxlength="32" required<%= username ? '' : ' autofocus' %><%= error ? ' aria-invalid="true" aria-describedby="login-error"' : '' %>>
+    </div>
+    <div class="login-field">
       <label for="password">Password</label>
       <div class="pw-row<%= error ? ' has-error' : '' %>">
         <input id="password" name="password" type="password" autocomplete="current-password"
-               maxlength="200" required<%= error ? ' aria-invalid="true" aria-describedby="login-error"' : '' %>>
+               maxlength="200" required<%= username ? ' autofocus' : '' %><%= error ? ' aria-invalid="true" aria-describedby="login-error"' : '' %>>
         <button type="button" class="icon-btn" data-toggle-password="password" aria-label="Show password" aria-pressed="false">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
@@ -24,6 +30,6 @@
     <button type="submit" class="btn btn-primary">Sign in</button>
   </form>
 
-  <p class="fineprint">Private to you two</p>
+  <p class="fineprint">Everyone sees only their own money</p>
 </main>
 <%- include('partials/foot') %>

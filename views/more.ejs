@@ -1,6 +1,7 @@
 <%- include('partials/head', { title, csrf }) %>
 <main class="page has-nav">
   <h1>More</h1>
+  <p class="signed-in">Signed in as <strong><%= user.displayName %></strong></p>
   <ul class="rows">
     <li>
       <a class="row" href="/categories">

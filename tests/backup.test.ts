@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { backupFileName, msUntilNext, pruneBackups, runBackup, startBackups } from '../src/backup.js';
 import { openDb } from '../src/db/index.js';
 import { createRepo } from '../src/db/repo.js';
+import { addUser } from './helpers.js';
 
 let dir: string;
 beforeEach(async () => {
@@ -20,7 +21,8 @@ const listing = async () => (await readdir(dir)).sort();
 
 function dbWithEntry() {
   const db = openDb(':memory:');
-  createRepo(db).createEntry({ date: '2026-03-02', amountCents: 1234, categoryId: 1, note: 'kept' });
+  addUser(db, 'me');
+  createRepo(db, 1).createEntry({ date: '2026-03-02', amountCents: 1234, categoryId: 1, note: 'kept' });
   return db;
 }
 
@@ -49,7 +51,7 @@ describe('runBackup', () => {
     const copy = new Database(path!, { readonly: true });
     expect(copy.pragma('integrity_check', { simple: true })).toBe('ok');
     expect(copy.prepare('SELECT note FROM entries').all()).toEqual([{ note: 'kept' }]);
-    expect(copy.pragma('user_version', { simple: true })).toBe(2);
+    expect(copy.pragma('user_version', { simple: true })).toBe(3);
     copy.close();
   });
 
@@ -57,7 +59,7 @@ describe('runBackup', () => {
     const db = dbWithEntry();
     const nested = join(dir, 'a', 'b');
     await runBackup({ db, dir: nested, keep: 30, hourUtc: 3, now: at('2026-03-05T03:00:00Z') });
-    createRepo(db).createEntry({ date: '2026-03-03', amountCents: 1, categoryId: 1, note: 'later' });
+    createRepo(db, 1).createEntry({ date: '2026-03-03', amountCents: 1, categoryId: 1, note: 'later' });
     await runBackup({ db, dir: nested, keep: 30, hourUtc: 3, now: at('2026-03-05T22:00:00Z') });
     expect(await readdir(nested)).toEqual(['finance-2026-03-05.db']);
     const copy = new Database(join(nested, 'finance-2026-03-05.db'), { readonly: true });

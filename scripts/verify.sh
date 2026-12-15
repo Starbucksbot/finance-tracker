@@ -49,6 +49,7 @@ step "Docker image";      docker build -q -t "$TAG" . >/dev/null && ok "image bu
 step "Run container (production settings, read-only, no capabilities)"
 PASS="$(openssl rand -hex 12)"
 HASH="$(node -e "process.stdout.write(require('bcryptjs').hashSync(process.argv[1], 4))" "$PASS")"
+HASH2="$(node -e "process.stdout.write(require('bcryptjs').hashSync(process.argv[1], 4))" "$PASS-2")"
 mkdir -p "$TMP/data/backups"
 chmod -R 777 "$TMP/data"
 cat > "$TMP/env" <<EOF
@@ -56,7 +57,6 @@ NODE_ENV=production
 PORT=5070
 DB_PATH=/app/data/finance.db
 BACKUP_DIR=/app/data/backups
-APP_PASSWORD_HASH=$HASH
 SESSION_SECRET=$(openssl rand -hex 32)
 CURRENCY=USD
 TZ=America/New_York
@@ -71,6 +71,16 @@ for _ in $(seq 1 30); do
 done
 [[ "$(docker inspect -f '{{.State.Health.Status}}' "$NAME")" == healthy ]] || { docker logs "$NAME"; die "container never became healthy"; }
 ok "healthy"
+# Two throwaway accounts (the real ones are made with tools/users.js, which needs a terminal).
+docker exec "$NAME" node --input-type=module -e "
+  import { openDb } from '/app/dist/src/db/index.js';
+  import { createAuthRepo } from '/app/dist/src/db/repo.js';
+  const r = createAuthRepo(openDb('/app/data/finance.db'));
+  r.createUser({ username: 'alice', displayName: 'Alice', passwordHash: process.argv[1] });
+  r.createUser({ username: 'bob', displayName: 'Bob', passwordHash: process.argv[2] });
+" "$HASH" "$HASH2" || die "creating test accounts"
+[[ "$(docker exec "$NAME" node dist/tools/users.js list | wc -l | tr -d ' ')" == 2 ]] || die "users list"
+ok "accounts created; users tool works"
 
 step "Smoke test"
 B="http://127.0.0.1:$PORT"
@@ -93,10 +103,11 @@ ok "security headers and cookie flags"
 
 TOKEN="$(grep -o 'name="_csrf" value="[0-9a-f]*"' "$TMP/login.html" | head -1 | sed 's/.*value="//;s/"//')"
 [[ -n "$TOKEN" ]] || die "no CSRF token on login page"
-[[ "$(code "${H[@]}" -b "$JAR" -c "$JAR" --data-urlencode "password=nope" "$B/login")" == 403 ]] || die "POST without CSRF must be 403"
-[[ "$(code "${H[@]}" -b "$JAR" -c "$JAR" --data-urlencode "_csrf=$TOKEN" --data-urlencode "password=nope" "$B/login")" == 401 ]] || die "wrong password must be 401"
-[[ "$(code "${H[@]}" -b "$JAR" -c "$JAR" --data-urlencode "_csrf=$TOKEN" --data-urlencode "password=$PASS" "$B/login")" == 302 ]] || die "right password must redirect"
-ok "CSRF, wrong and right password"
+[[ "$(code "${H[@]}" -b "$JAR" -c "$JAR" --data-urlencode "username=alice" --data-urlencode "password=nope" "$B/login")" == 403 ]] || die "POST without CSRF must be 403"
+[[ "$(code "${H[@]}" -b "$JAR" -c "$JAR" --data-urlencode "_csrf=$TOKEN" --data-urlencode "username=alice" --data-urlencode "password=nope" "$B/login")" == 401 ]] || die "wrong password must be 401"
+[[ "$(code "${H[@]}" -b "$JAR" -c "$JAR" --data-urlencode "_csrf=$TOKEN" --data-urlencode "username=bob" --data-urlencode "password=$PASS" "$B/login")" == 401 ]] || die "someone else's password must be 401"
+[[ "$(code "${H[@]}" -b "$JAR" -c "$JAR" --data-urlencode "_csrf=$TOKEN" --data-urlencode "username=alice" --data-urlencode "password=$PASS" "$B/login")" == 302 ]] || die "right password must redirect"
+ok "CSRF, wrong password, someone else's password, right password"
 
 for p in / /entries /budgets /categories /export /more "/?month=0000-01"; do
   [[ "$(code "${H[@]}" -b "$JAR" "$B$p")" == 200 ]] || die "GET $p"
@@ -119,6 +130,15 @@ CSV="$(curl -s -D "$TMP/csvh" "${H[@]}" -b "$JAR" "$B/export.csv?from=${TODAY:0:
 grep -qi 'content-disposition: attachment; filename="finance-' "$TMP/csvh" || die "CSV download header"
 grep -q "12.50,'=HYPERLINK(1)" <<<"$CSV" || die "CSV formula guard"
 ok "add entry → CSV export with formula guard"
+
+JAR2="$TMP/jar2"
+curl -s "${H[@]}" -c "$JAR2" -o "$TMP/login2.html" "$B/login"
+TOKB="$(grep -o 'name="_csrf" value="[0-9a-f]*"' "$TMP/login2.html" | head -1 | sed 's/.*value="//;s/"//')"
+[[ "$(code "${H[@]}" -b "$JAR2" -c "$JAR2" --data-urlencode "_csrf=$TOKB" --data-urlencode "username=bob" --data-urlencode "password=$PASS-2" "$B/login")" == 302 ]] || die "second account sign-in"
+BOBCSV="$(curl -s "${H[@]}" -b "$JAR2" "$B/export.csv?from=${TODAY:0:7}&to=${TODAY:0:7}")"
+[[ "$(tr -d '\r' <<<"$BOBCSV")" == "date,type,category,amount,note" ]] || die "second account's CSV should be empty, got: $BOBCSV"
+curl -s "${H[@]}" -b "$JAR2" "$B/entries" | grep -q 'HYPERLINK' && die "second account sees the first account's entry"
+ok "accounts are private to each other"
 
 docker exec "$NAME" sh -c 'touch /app/x' 2>/dev/null && die "filesystem should be read-only"
 [[ "$(docker exec "$NAME" id -u)" == 1000 ]] || die "should run as uid 1000"

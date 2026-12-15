@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { openDb, type Db } from '../src/db/index.js';
 import { budgetStatus, createRepo, type Repo } from '../src/db/repo.js';
+import { addUser } from './helpers.js';
 
 let db: Db;
 let repo: Repo;
@@ -10,14 +11,14 @@ const add = (date: string, amountCents: number, name: string, note = '') =>
 
 beforeEach(() => {
   db = openDb(':memory:');
-  repo = createRepo(db);
+  repo = createRepo(db, addUser(db, 'me'));
 });
 
 describe('db setup', () => {
   it('seeds categories once and sets user_version', () => {
     expect(repo.listCategories()).toHaveLength(10);
     expect(repo.listCategories({ kind: 'income' }).map((c) => c.name)).toEqual(['Other income', 'Salary']);
-    expect(db.pragma('user_version', { simple: true })).toBe(2);
+    expect(db.pragma('user_version', { simple: true })).toBe(3);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
   });
 });

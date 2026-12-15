@@ -12,7 +12,7 @@ function charts(html: string): Array<{ type: string; data: any }> {
 
 async function setup() {
   const s = await signIn();
-  const repo = createRepo(s.db);
+  const repo = createRepo(s.db, s.userId);
   const id = (name: string) => repo.listCategories().find((c) => c.name === name)!.id;
   const add = (date: string, amountCents: number, name: string) =>
     repo.createEntry({ date, amountCents, categoryId: id(name), note: '' });

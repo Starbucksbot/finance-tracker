@@ -10,7 +10,6 @@ const schema = z.object({
   BACKUP_DIR: z.string().min(1).default('./data/backups'),
   BACKUP_KEEP: int(1, 365, 30),
   BACKUP_HOUR_UTC: int(0, 23, 3),
-  APP_PASSWORD_HASH: z.string().regex(/^\$2[aby]\$\d{2}\$.{53}$/, 'must be a bcrypt hash'),
   SESSION_SECRET: z.string().min(32, 'must be at least 32 characters'),
   SESSION_TTL_DAYS: int(1, 365, 30),
   CURRENCY: z.string().regex(/^[A-Z]{3}$/, 'must be a 3-letter ISO code').default('USD'),

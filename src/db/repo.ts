@@ -78,13 +78,10 @@ const SEED: Array<[string, Kind, string]> = [
   ['Other income', 'income', '#5AA9E6'],
 ];
 
-export function seedCategoriesIfEmpty(db: Db): void {
-  const { n } = db.prepare('SELECT COUNT(*) AS n FROM categories').get() as { n: number };
-  if (n > 0) return;
-  const ins = db.prepare('INSERT INTO categories (name, kind, color) VALUES (?, ?, ?)');
-  db.transaction(() => {
-    for (const row of SEED) ins.run(...row);
-  })();
+/** Give a new account the starter categories. */
+export function seedCategoriesForUser(db: Db, userId: number): void {
+  const ins = db.prepare('INSERT INTO categories (user_id, name, kind, color) VALUES (?, ?, ?, ?)');
+  for (const row of SEED) ins.run(userId, ...row);
 }
 
 interface CategoryRow {
@@ -132,35 +129,42 @@ function isUniqueViolation(err: unknown): boolean {
   return (err as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE';
 }
 
-export function createRepo(db: Db) {
+/**
+ * Everything one person sees: their categories, entries, budgets and totals. Every query is
+ * limited to `userId`, so one account can never read or change another's data. `userId` may be
+ * a function (read per call) so the app can hand out one repo bound to "whoever is signed in".
+ */
+export function createRepo(db: Db, userId: number | (() => number)) {
+  const uid = typeof userId === 'number' ? (): number => userId : userId;
+  const ownCategory = 'SELECT id FROM categories WHERE user_id = ?';
   return {
     // ---- categories ----
     listCategories(opts: { kind?: Kind; includeArchived?: boolean } = {}): Category[] {
-      const where: string[] = [];
-      const params: unknown[] = [];
+      const where: string[] = ['user_id = ?'];
+      const params: unknown[] = [uid()];
       if (opts.kind) {
         where.push('kind = ?');
         params.push(opts.kind);
       }
       if (!opts.includeArchived) where.push('archived = 0');
       const sql = `SELECT id, name, kind, color, archived FROM categories
-        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+        WHERE ${where.join(' AND ')}
         ORDER BY kind DESC, name COLLATE NOCASE`;
       return (db.prepare(sql).all(...params) as CategoryRow[]).map(toCategory);
     },
 
     getCategory(id: number): Category | undefined {
       const r = db
-        .prepare('SELECT id, name, kind, color, archived FROM categories WHERE id = ?')
-        .get(id) as CategoryRow | undefined;
+        .prepare('SELECT id, name, kind, color, archived FROM categories WHERE id = ? AND user_id = ?')
+        .get(id, uid()) as CategoryRow | undefined;
       return r && toCategory(r);
     },
 
     createCategory(input: { name: string; kind: Kind; color: string }): CategoryResult {
       try {
         const info = db
-          .prepare('INSERT INTO categories (name, kind, color) VALUES (?, ?, ?)')
-          .run(input.name, input.kind, input.color);
+          .prepare('INSERT INTO categories (user_id, name, kind, color) VALUES (?, ?, ?, ?)')
+          .run(uid(), input.name, input.kind, input.color);
         return { ok: true, id: Number(info.lastInsertRowid) };
       } catch (err) {
         if (isUniqueViolation(err)) return { ok: false, error: 'duplicate' };
@@ -172,10 +176,11 @@ export function createRepo(db: Db) {
       const cur = this.getCategory(id);
       if (!cur) return { ok: false, error: 'not_found' };
       try {
-        db.prepare('UPDATE categories SET name = ?, color = ? WHERE id = ?').run(
+        db.prepare('UPDATE categories SET name = ?, color = ? WHERE id = ? AND user_id = ?').run(
           input.name ?? cur.name,
           input.color ?? cur.color,
           id,
+          uid(),
         );
         return { ok: true, id };
       } catch (err) {
@@ -185,8 +190,8 @@ export function createRepo(db: Db) {
     },
 
     setArchived(id: number, archived: boolean): boolean {
-      return db.prepare('UPDATE categories SET archived = ? WHERE id = ?').run(archived ? 1 : 0, id)
-        .changes > 0;
+      return db.prepare('UPDATE categories SET archived = ? WHERE id = ? AND user_id = ?')
+        .run(archived ? 1 : 0, id, uid()).changes > 0;
     },
 
     /** Refuses when entries exist — archive instead. */
@@ -196,20 +201,25 @@ export function createRepo(db: Db) {
         .prepare('SELECT COUNT(*) AS n FROM entries WHERE category_id = ?')
         .get(id) as { n: number };
       if (n > 0) return 'has_entries';
-      db.prepare('DELETE FROM categories WHERE id = ?').run(id);
+      db.prepare('DELETE FROM categories WHERE id = ? AND user_id = ?').run(id, uid());
       return 'ok';
     },
 
     // ---- entries ----
+    /** Throws if the category isn't this person's (routes check first; this is the backstop). */
     createEntry(e: NewEntry): number {
       const info = db
-        .prepare('INSERT INTO entries (date, amount_cents, category_id, note) VALUES (?, ?, ?, ?)')
-        .run(e.date, e.amountCents, e.categoryId, e.note);
+        .prepare(
+          `INSERT INTO entries (date, amount_cents, category_id, note)
+           SELECT ?, ?, id, ? FROM categories WHERE id = ? AND user_id = ?`,
+        )
+        .run(e.date, e.amountCents, e.note, e.categoryId, uid());
+      if (info.changes === 0) throw new Error('category not found for this account');
       return Number(info.lastInsertRowid);
     },
 
     getEntry(id: number): Entry | undefined {
-      const r = db.prepare(`${ENTRY_SELECT} WHERE e.id = ?`).get(id) as EntryRow | undefined;
+      const r = db.prepare(`${ENTRY_SELECT} WHERE e.id = ? AND c.user_id = ?`).get(id, uid()) as EntryRow | undefined;
       return r && toEntry(r);
     },
 
@@ -218,22 +228,25 @@ export function createRepo(db: Db) {
         db
           .prepare(
             `UPDATE entries SET date = ?, amount_cents = ?, category_id = ?, note = ?,
-               updated_at = datetime('now') WHERE id = ?`,
+               updated_at = datetime('now')
+             WHERE id = ? AND category_id IN (${ownCategory})
+               AND ? IN (${ownCategory})`,
           )
-          .run(e.date, e.amountCents, e.categoryId, e.note, id).changes > 0
+          .run(e.date, e.amountCents, e.categoryId, e.note, id, uid(), e.categoryId, uid()).changes > 0
       );
     },
 
     deleteEntry(id: number): boolean {
-      return db.prepare('DELETE FROM entries WHERE id = ?').run(id).changes > 0;
+      return db.prepare(`DELETE FROM entries WHERE id = ? AND category_id IN (${ownCategory})`)
+        .run(id, uid()).changes > 0;
     },
 
     /** Newest first. */
     listEntries(month: Month): Entry[] {
       return (
         db
-          .prepare(`${ENTRY_SELECT} WHERE e.date >= ? AND e.date < ? ORDER BY e.date DESC, e.id DESC`)
-          .all(monthStart(month), monthEnd(month)) as EntryRow[]
+          .prepare(`${ENTRY_SELECT} WHERE c.user_id = ? AND e.date >= ? AND e.date < ? ORDER BY e.date DESC, e.id DESC`)
+          .all(uid(), monthStart(month), monthEnd(month)) as EntryRow[]
       ).map(toEntry);
     },
 
@@ -241,15 +254,15 @@ export function createRepo(db: Db) {
     listEntriesBetween(from: Month, to: Month): Entry[] {
       return (
         db
-          .prepare(`${ENTRY_SELECT} WHERE e.date >= ? AND e.date < ? ORDER BY e.date, e.id`)
-          .all(monthStart(from), monthEnd(to)) as EntryRow[]
+          .prepare(`${ENTRY_SELECT} WHERE c.user_id = ? AND e.date >= ? AND e.date < ? ORDER BY e.date, e.id`)
+          .all(uid(), monthStart(from), monthEnd(to)) as EntryRow[]
       ).map(toEntry);
     },
 
     countEntriesBetween(from: Month, to: Month): number {
       const r = db
-        .prepare('SELECT COUNT(*) AS n FROM entries WHERE date >= ? AND date < ?')
-        .get(monthStart(from), monthEnd(to)) as { n: number };
+        .prepare(`SELECT COUNT(*) AS n FROM entries WHERE category_id IN (${ownCategory}) AND date >= ? AND date < ?`)
+        .get(uid(), monthStart(from), monthEnd(to)) as { n: number };
       return r.n;
     },
 
@@ -259,9 +272,9 @@ export function createRepo(db: Db) {
         .prepare(
           `SELECT c.kind AS kind, COALESCE(SUM(e.amount_cents), 0) AS cents
            FROM entries e JOIN categories c ON c.id = e.category_id
-           WHERE e.date >= ? AND e.date < ? GROUP BY c.kind`,
+           WHERE c.user_id = ? AND e.date >= ? AND e.date < ? GROUP BY c.kind`,
         )
-        .all(monthStart(month), monthEnd(month)) as Array<{ kind: Kind; cents: number }>;
+        .all(uid(), monthStart(month), monthEnd(month)) as Array<{ kind: Kind; cents: number }>;
       const incomeCents = rows.find((r) => r.kind === 'income')?.cents ?? 0;
       const spentCents = rows.find((r) => r.kind === 'expense')?.cents ?? 0;
       return { incomeCents, spentCents, netCents: incomeCents - spentCents };
@@ -273,10 +286,10 @@ export function createRepo(db: Db) {
         .prepare(
           `SELECT c.id AS categoryId, c.name, c.color, SUM(e.amount_cents) AS cents
            FROM entries e JOIN categories c ON c.id = e.category_id
-           WHERE c.kind = 'expense' AND e.date >= ? AND e.date < ?
+           WHERE c.user_id = ? AND c.kind = 'expense' AND e.date >= ? AND e.date < ?
            GROUP BY c.id ORDER BY cents DESC, c.name COLLATE NOCASE`,
         )
-        .all(monthStart(month), monthEnd(month)) as CategorySpend[];
+        .all(uid(), monthStart(month), monthEnd(month)) as CategorySpend[];
     },
 
     /** Spending per month for the `n` months ending at `endMonth`; zero months included. */
@@ -287,10 +300,10 @@ export function createRepo(db: Db) {
         .prepare(
           `SELECT substr(e.date, 1, 7) AS month, SUM(e.amount_cents) AS cents
            FROM entries e JOIN categories c ON c.id = e.category_id
-           WHERE c.kind = 'expense' AND e.date >= ? AND e.date < ?
+           WHERE c.user_id = ? AND c.kind = 'expense' AND e.date >= ? AND e.date < ?
            GROUP BY month`,
         )
-        .all(monthStart(first), monthEnd(endMonth)) as Array<{ month: Month; cents: number }>;
+        .all(uid(), monthStart(first), monthEnd(endMonth)) as Array<{ month: Month; cents: number }>;
       const byMonth = new Map(rows.map((r) => [r.month, r.cents]));
       return months.map((month) => ({ month, cents: byMonth.get(month) ?? 0 }));
     },
@@ -298,13 +311,15 @@ export function createRepo(db: Db) {
     // ---- budgets ----
     setBudget(categoryId: number, month: Month, limitCents: number): void {
       db.prepare(
-        `INSERT INTO budgets (category_id, month, limit_cents) VALUES (?, ?, ?)
+        `INSERT INTO budgets (category_id, month, limit_cents)
+         SELECT id, ?, ? FROM categories WHERE id = ? AND user_id = ?
          ON CONFLICT (category_id, month) DO UPDATE SET limit_cents = excluded.limit_cents`,
-      ).run(categoryId, month, limitCents);
+      ).run(month, limitCents, categoryId, uid());
     },
 
     clearBudget(categoryId: number, month: Month): void {
-      db.prepare('DELETE FROM budgets WHERE category_id = ? AND month = ?').run(categoryId, month);
+      db.prepare(`DELETE FROM budgets WHERE category_id = ? AND month = ? AND category_id IN (${ownCategory})`)
+        .run(categoryId, month, uid());
     },
 
     /** Expense categories for the month; archived ones only if they have spending or a limit. */
@@ -316,10 +331,10 @@ export function createRepo(db: Db) {
                        WHERE e.category_id = c.id AND e.date >= ? AND e.date < ?), 0) AS spentCents,
              (SELECT b.limit_cents FROM budgets b
               WHERE b.category_id = c.id AND b.month = ?) AS limitCents
-           FROM categories c WHERE c.kind = 'expense'
+           FROM categories c WHERE c.user_id = ? AND c.kind = 'expense'
            ORDER BY c.name COLLATE NOCASE`,
         )
-        .all(monthStart(month), monthEnd(month), month) as Array<{
+        .all(monthStart(month), monthEnd(month), month, uid()) as Array<{
         categoryId: number;
         name: string;
         color: string;
@@ -344,10 +359,111 @@ export function createRepo(db: Db) {
           `INSERT OR IGNORE INTO budgets (category_id, month, limit_cents)
            SELECT b.category_id, ?, b.limit_cents
            FROM budgets b JOIN categories c ON c.id = b.category_id
-           WHERE b.month = ? AND c.kind = 'expense' AND c.archived = 0`,
+           WHERE b.month = ? AND c.user_id = ? AND c.kind = 'expense' AND c.archived = 0`,
         )
-        .run(month, prevMonth(month)).changes;
+        .run(month, prevMonth(month), uid()).changes;
     },
+  };
+}
+
+export type Repo = ReturnType<typeof createRepo>;
+
+// ---------- accounts and sessions (not scoped to one person) ----------
+
+export interface User {
+  id: number;
+  username: string;
+  displayName: string;
+  passwordHash: string;
+}
+
+interface UserRow {
+  id: number;
+  username: string;
+  display_name: string;
+  password_hash: string;
+}
+const toUser = (r: UserRow): User => ({
+  id: r.id,
+  username: r.username,
+  displayName: r.display_name,
+  passwordHash: r.password_hash,
+});
+
+export type CreateUserResult =
+  | { ok: true; id: number; adoptedExisting: boolean }
+  | { ok: false; error: 'duplicate' };
+
+export function createAuthRepo(db: Db) {
+  const destroyUserSessions = (userId: number): number =>
+    db.prepare("DELETE FROM sessions WHERE json_extract(data, '$.userId') = ?").run(userId).changes;
+  return {
+    // ---- users ----
+    /**
+     * Data saved before accounts existed has no owner; the first account created takes it over.
+     * Every other new account starts with the default categories.
+     */
+    createUser(input: { username: string; displayName: string; passwordHash: string }): CreateUserResult {
+      try {
+        return db.transaction((): CreateUserResult => {
+          const id = Number(
+            db.prepare('INSERT INTO users (username, display_name, password_hash) VALUES (?, ?, ?)')
+              .run(input.username, input.displayName, input.passwordHash).lastInsertRowid,
+          );
+          const adopted = db.prepare('UPDATE categories SET user_id = ? WHERE user_id IS NULL').run(id).changes;
+          if (adopted === 0) seedCategoriesForUser(db, id);
+          return { ok: true, id, adoptedExisting: adopted > 0 };
+        })();
+      } catch (err) {
+        if (isUniqueViolation(err)) return { ok: false, error: 'duplicate' };
+        throw err;
+      }
+    },
+
+    getUser(id: number): User | undefined {
+      const r = db.prepare('SELECT id, username, display_name, password_hash FROM users WHERE id = ?')
+        .get(id) as UserRow | undefined;
+      return r && toUser(r);
+    },
+
+    getUserByUsername(username: string): User | undefined {
+      const r = db.prepare('SELECT id, username, display_name, password_hash FROM users WHERE username = ?')
+        .get(username) as UserRow | undefined;
+      return r && toUser(r);
+    },
+
+    listUsers(): Array<{ username: string; displayName: string; entries: number }> {
+      return db.prepare(
+        `SELECT u.username, u.display_name AS displayName,
+           (SELECT COUNT(*) FROM entries e JOIN categories c ON c.id = e.category_id
+            WHERE c.user_id = u.id) AS entries
+         FROM users u ORDER BY u.username`,
+      ).all() as Array<{ username: string; displayName: string; entries: number }>;
+    },
+
+    countUsers(): number {
+      return (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+    },
+
+    /** New password; signs that person out everywhere. */
+    setPasswordHash(userId: number, hash: string): boolean {
+      return db.transaction(() => {
+        const ok = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, userId).changes > 0;
+        destroyUserSessions(userId);
+        return ok;
+      })();
+    },
+
+    /** Removes the account and all of its data (entries, budgets, categories, sessions). */
+    deleteUser(userId: number): boolean {
+      return db.transaction(() => {
+        db.prepare('DELETE FROM entries WHERE category_id IN (SELECT id FROM categories WHERE user_id = ?)').run(userId);
+        destroyUserSessions(userId);
+        return db.prepare('DELETE FROM users WHERE id = ?').run(userId).changes > 0; // categories + budgets cascade
+      })();
+    },
+
+    destroyUserSessions,
 
     // ---- sessions (express-session store) ----
     getSession(sid: string, nowMs: number): string | undefined {
@@ -382,4 +498,4 @@ export function createRepo(db: Db) {
   };
 }
 
-export type Repo = ReturnType<typeof createRepo>;
+export type AuthRepo = ReturnType<typeof createAuthRepo>;
