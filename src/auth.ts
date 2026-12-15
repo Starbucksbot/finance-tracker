@@ -14,6 +14,12 @@ declare module 'express-session' {
 }
 
 export const MAX_PASSWORD_LENGTH = 200;
+/**
+ * A session made just by opening the login page (to hold its CSRF token) lives this long.
+ * The login page is on the public internet, so bots must not be able to fill the sessions
+ * table with month-long rows. Signing in regenerates the session with the full lifetime.
+ */
+export const LOGIN_PAGE_SESSION_MS = 2 * 60 * 60 * 1000;
 export const TOO_MANY_MESSAGE = 'Too many attempts. Try again later.';
 export const WRONG_PASSWORD_MESSAGE = "That password isn't right. Try again.";
 
@@ -65,9 +71,13 @@ export class SqliteSessionStore extends session.Store {
     }
   }
 
-  override touch(sid: string, sess: session.SessionData, cb?: () => void): void {
-    this.repo.touchSession(sid, this.expiry(sess));
-    cb?.();
+  override touch(sid: string, sess: session.SessionData, cb?: (err?: unknown) => void): void {
+    try {
+      this.repo.touchSession(sid, this.expiry(sess));
+      cb?.();
+    } catch (err) {
+      cb?.(err);
+    }
   }
 
   override destroy(sid: string, cb?: (err?: unknown) => void): void {
@@ -153,8 +163,11 @@ function tokensMatch(a: string, b: string): boolean {
  */
 export const csrfProtection: RequestHandler = (req: Request, res: Response, next: NextFunction) => {
   if (SAFE_METHODS.has(req.method)) {
-    if (req.path === '/login' || req.session.authed) {
+    if (req.session.authed) {
       req.session.csrf ??= newCsrfToken();
+    } else if (req.path === '/login') {
+      req.session.csrf ??= newCsrfToken();
+      req.session.cookie.maxAge = LOGIN_PAGE_SESSION_MS;
     }
     res.locals['csrf'] = req.session.csrf ?? '';
     return next();

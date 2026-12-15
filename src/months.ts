@@ -1,11 +1,18 @@
 /** Month strings are 'YYYY-MM'; dates are 'YYYY-MM-DD'. */
 export type Month = string;
 
-export const isMonth = (s: string): boolean => /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+/** Years the app accepts. Anything outside is a typo or a crafted URL. */
+export const MIN_YEAR = 1970;
+export const MAX_YEAR = 2100;
+const yearOk = (y: number): boolean => y >= MIN_YEAR && y <= MAX_YEAR;
+
+export const isMonth = (s: string): boolean =>
+  /^\d{4}-(0[1-9]|1[0-2])$/.test(s) && yearOk(Number(s.slice(0, 4)));
 
 export function isDate(s: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const [y, m, d] = s.split('-').map(Number) as [number, number, number];
+  if (!yearOk(y)) return false;
   const dt = new Date(Date.UTC(y, m - 1, d));
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }

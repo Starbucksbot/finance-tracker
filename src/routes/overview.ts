@@ -44,7 +44,11 @@ export function overviewRouter(ctx: RouteCtx): Router {
       prev: prevMonth(month),
       next: nextMonth(month),
       totals: repo.monthTotals(month),
-      spend: spend.map((s) => ({ ...s, percent: total ? Math.round((s.cents / total) * 100) : 0 })),
+      spend: spend.map((s) => {
+        const percent = total ? Math.round((s.cents / total) * 100) : 0;
+        // Real spending never shows as "0%".
+        return { ...s, percent, percentLabel: percent === 0 && s.cents > 0 ? '<1%' : `${percent}%` };
+      }),
       chartData: buildChartData(repo, month),
     });
   });

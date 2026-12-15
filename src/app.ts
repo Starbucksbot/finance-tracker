@@ -60,6 +60,12 @@ export function createApp(
       'Content-Security-Policy': CSP,
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
+      'X-Frame-Options': 'DENY',
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+      // The Funnel address is public: keep it out of search results.
+      'X-Robots-Tag': 'noindex, nofollow',
     });
     if (config.NODE_ENV === 'production') {
       res.set('Strict-Transport-Security', 'max-age=31536000');
@@ -84,6 +90,10 @@ export function createApp(
 
   app.get('/healthz', (_req, res) => {
     res.set('Cache-Control', 'no-store').type('text/plain').send('ok');
+  });
+
+  app.get('/robots.txt', (_req, res) => {
+    res.type('text/plain').send('User-agent: *\nDisallow: /\n');
   });
 
   app.use((_req, res, next) => {
@@ -126,9 +136,21 @@ export function createApp(
     });
   });
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    log(`error: ${err instanceof Error ? err.message : String(err)}`);
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) return next(err);
+    // Client mistakes flagged by body parsing (too large, bad charset, malformed): 4xx, not a crash.
+    const status = (err as { status?: unknown }).status;
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      res.status(status).render('error', {
+        title: status === 413 ? 'Too much text' : 'Something is off',
+        message: status === 413
+          ? 'That was more text than the app accepts. Shorten it and try again.'
+          : "That didn't look right. Go back, reload the page, and try again.",
+        csrf: '',
+      });
+      return;
+    }
+    log(`error: ${req.method} ${req.path}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
     res.status(500).render('error', {
       title: 'Something went wrong',
       message: 'Something went wrong on our side. Try again in a moment.',

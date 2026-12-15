@@ -1,18 +1,44 @@
 import 'dotenv/config';
 import { createApp } from './app.js';
 import { startBackups } from './backup.js';
-import { loadConfig } from './config.js';
-import { openDb } from './db/index.js';
+import { loadConfig, type Config } from './config.js';
+import { openDb, type Db } from './db/index.js';
 
-let config;
-try {
-  config = loadConfig();
-} catch (err) {
-  console.error((err as Error).message);
+/** How long a stop may take before we exit anyway (Docker sends SIGKILL after 10 s). */
+const SHUTDOWN_TIMEOUT_MS = 8000;
+
+function fail(message: string): never {
+  console.error(message);
   process.exit(1);
 }
 
-const db = openDb(config.DB_PATH);
+let config: Config;
+try {
+  config = loadConfig();
+} catch (err) {
+  fail((err as Error).message);
+}
+
+let db: Db;
+try {
+  db = openDb(config.DB_PATH);
+} catch (err) {
+  const e = err as NodeJS.ErrnoException;
+  const hint = /EACCES|EPERM|CANTOPEN|READONLY/.test(`${e.code ?? ''} ${e.message}`)
+    ? '\n  The app runs as user id 1000. On the server run: sudo chown -R 1000:1000 data'
+    : '';
+  fail(`Cannot open the database at ${config.DB_PATH}: ${e.message}${hint}`);
+}
+
+process.on('uncaughtException', (err) => {
+  console.error(`fatal: ${err.stack ?? err.message}`);
+  process.exit(1);
+});
+process.on('unhandledRejection', (reason) => {
+  const msg = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
+  console.error(`error: unhandled rejection: ${msg}`);
+});
+
 const backups = startBackups({
   db,
   dir: config.BACKUP_DIR,
@@ -24,8 +50,19 @@ const app = createApp({ config, db });
 const server = app.listen(config.PORT, () => {
   console.log(`finance-tracker listening on :${config.PORT} (${config.NODE_ENV})`);
 });
+server.on('error', (err: NodeJS.ErrnoException) => {
+  fail(err.code === 'EADDRINUSE' ? `Port ${config.PORT} is already in use.` : `Server error: ${err.message}`);
+});
 
-function shutdown(): void {
+let stopping = false;
+function shutdown(signal: string): void {
+  if (stopping) return;
+  stopping = true;
+  console.log(`${signal} received, shutting down`);
+  setTimeout(() => {
+    console.error('shutdown took too long, exiting');
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS).unref();
   server.close(() => {
     // Let a backup in progress finish before the database closes.
     void backups.stop().finally(() => {
@@ -33,6 +70,7 @@ function shutdown(): void {
       process.exit(0);
     });
   });
+  server.closeIdleConnections();
 }
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

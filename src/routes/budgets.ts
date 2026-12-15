@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from 'express';
+import { Router, type Response } from 'express';
 import { z } from 'zod';
 import type { BudgetRow, BudgetStatus } from '../db/repo.js';
 import { centsToInput, formatCents, parseAmount } from '../money.js';
@@ -71,7 +71,7 @@ export function budgetsRouter(ctx: RouteCtx): Router {
     };
   }
 
-  const rowOr404 = (req: Request, res: Response, month: Month, id: number): RowVM | undefined => {
+  const rowOr404 = (res: Response, month: Month, id: number): RowVM | undefined => {
     const row = repo.budgetProgress(month).find((r) => r.categoryId === id);
     if (!row) {
       res.status(404).render('error', { title: 'Not found', message: "We couldn't find that category." });
@@ -107,7 +107,7 @@ export function budgetsRouter(ctx: RouteCtx): Router {
     const month = monthFrom(req.query['month']);
     const id = Number(req.params['id']);
     if (!isHtmx(req)) return res.redirect(302, `/budgets?month=${month}&edit=${id}`);
-    const r = rowOr404(req, res, month, id);
+    const r = rowOr404(res, month, id);
     if (r) res.render('partials/budget-row', { r, month, editing: true, error: '' });
   });
 
@@ -115,7 +115,7 @@ export function budgetsRouter(ctx: RouteCtx): Router {
     const month = monthFrom(req.query['month']);
     const id = Number(req.params['id']);
     if (!isHtmx(req)) return res.redirect(302, `/budgets?month=${month}`);
-    const r = rowOr404(req, res, month, id);
+    const r = rowOr404(res, month, id);
     if (r) res.render('partials/budget-row', { r, month, editing: false, error: '' });
   });
 
@@ -138,7 +138,7 @@ export function budgetsRouter(ctx: RouteCtx): Router {
     } else {
       const cents = parseAmount(limit);
       if (cents === null) {
-        const r = rowOr404(req, res, month, categoryId) ?? present({
+        const r = rowOr404(res, month, categoryId) ?? present({
           categoryId, name: cat.name, color: cat.color, archived: cat.archived,
           spentCents: 0, limitCents: null, ratio: null, status: 'none',
         });

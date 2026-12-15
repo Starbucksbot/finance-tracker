@@ -37,8 +37,22 @@ Edit `.env`:
 npm run dev          # http://localhost:5070
 npm test             # Vitest + supertest
 npm run typecheck
+npm run lint
 npm run build        # compiles to dist/
 ```
+
+### Before every deploy
+
+```bash
+npm run verify
+```
+
+One command runs typecheck, lint, tests, `npm audit`, the build, then builds the Docker image and
+smoke-tests the running container: health, security headers, cookie flags, CSRF, sign-in,
+every page, adding an entry, the CSV formula guard, read-only filesystem, non-root user,
+startup backup, the tools and a graceful stop. It uses a throwaway password and data folder on
+port 5071, so it never touches `.env`, `data/` or a running container. It ends with
+"All checks passed." (`npm run verify -- --no-docker` skips the Docker part.)
 
 ## Put it on the home server
 
@@ -71,7 +85,8 @@ Do these on the home server as your normal sudo user. Never paste secrets into c
    computer). Type the password you will use, twice. Paste the printed
    `APP_PASSWORD_HASH='$2b$12$…'` line into `.env`, replacing the empty one. Keep the single
    quotes because of the `$` signs.
-6. **Set `TZ` and `CURRENCY`** in `.env`. `TZ` decides where month boundaries and "today" fall.
+6. **Set `TZ` and `CURRENCY`** in `.env`. Leave `NODE_ENV=production`: it turns on the
+   `Secure` cookie and HSTS. `TZ` decides where month boundaries and "today" fall.
 7. **Build and start:**
    ```bash
    docker compose up -d --build
@@ -100,6 +115,8 @@ Do these on the home server as your normal sudo user. Never paste secrets into c
 - **Change the password:** repeat step 5, then `docker compose up -d`. Existing sessions stay
   valid until they expire. Sign everyone out with
   `docker compose exec finance node dist/tools/clear-sessions.js`.
+- **If it won't start:** `docker compose logs` says why in one line (a missing `.env` value,
+  or "Cannot open the database … sudo chown -R 1000:1000 data").
 - **Logs:** `docker compose logs -f`. Logins (success and failure, with IP) and errors are
   logged. Passwords and request bodies are not.
 
@@ -115,10 +132,14 @@ today's is missing. A failed backup is logged and never stops the app.
 ```bash
 cd /opt/finance
 docker compose down
+mv data/finance.db data/finance.db.before-restore        # keep the current one, just in case
+rm -f data/finance.db-wal data/finance.db-shm             # leftovers would corrupt the restored file
 cp data/backups/finance-YYYY-MM-DD.db data/finance.db
 sudo chown 1000:1000 data/finance.db
 docker compose up -d
 ```
+
+Delete `data/finance.db.before-restore` once you're happy with the restored data.
 
 Backups sit on the same disk as the data. Copy `data/backups` to another disk or computer
 once in a while.
@@ -135,8 +156,11 @@ once in a while.
   on `127.0.0.1` only** (it is in `docker-compose.yml`; don't change it to `0.0.0.0`).
 - CSV export guards against spreadsheet formula injection (cells starting with `=`, `+`, `-`,
   `@`, tab or CR get a leading `'`).
-- The container runs as a non-root user with a read-only filesystem. Only `data/` and `/tmp`
-  are writable.
+- The container runs as a non-root user with a read-only filesystem, no Linux capabilities and
+  `no-new-privileges`. Only `data/` and `/tmp` are writable.
+- Sessions made by bots that only open the login page expire after 2 hours, so the public
+  login page can't fill the database. `robots.txt` and `X-Robots-Tag` keep it out of search
+  engines.
 
 ## Configuration
 

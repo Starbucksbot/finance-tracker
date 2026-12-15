@@ -10,6 +10,7 @@ export function parseAmount(input: string): number | null {
     .trim()
     .replace(/^\$\s*/, '')
     .replace(/\s/g, '');
+  if (/^[.,]\d{1,2}$/.test(s)) s = `0.${s.slice(1)}`; // ".50" typed on a phone keypad
   if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s)) s = s.replace(/,/g, '');
   else if (/^\d+,\d{1,2}$/.test(s)) s = s.replace(',', '.');
   if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
