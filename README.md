@@ -404,3 +404,8 @@ tests/      Vitest + supertest
 
 All the SQL is in `src/db/repo.ts`, and all the browser code is in `public/app.js` and
 `public/charts.js`; pages have no inline scripts.
+
+## License
+
+[MIT](LICENSE). You can use, change and share this code freely. It comes with no warranty:
+you run it at your own risk.
