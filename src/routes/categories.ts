@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { Category } from '../db/repo.js';
 import { COLOR_RE, PALETTE } from '../palette.js';
-import { isHtmx, renderSheet, type RouteCtx } from './ctx.js';
+import { notFound, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
 
 const createSchema = z.object({
   name: z.string().trim().min(1).max(40),
@@ -62,14 +62,8 @@ export function categoriesRouter(ctx: RouteCtx): Router {
     palette: PALETTE,
   });
 
-  const done = (req: Request, res: Response): void => {
-    if (isHtmx(req)) {
-      res.set('HX-Trigger', 'closeSheet');
-      res.render('partials/categories-view', listLocals());
-    } else {
-      res.redirect(303, '/categories');
-    }
-  };
+  const done = (req: Request, res: Response): void =>
+    sheetDone(req, res, { view: 'categories-view', locals: listLocals(), url: '/categories' });
 
   const fail = (
     req: Request,
@@ -77,10 +71,7 @@ export function categoriesRouter(ctx: RouteCtx): Router {
     values: { name: string; kind: string; color: string },
     errors: Partial<Record<Field | 'form', string>>,
     cat?: Category,
-  ): void => {
-    if (isHtmx(req)) res.set({ 'HX-Retarget': '#sheet-body', 'HX-Reswap': 'innerHTML' });
-    renderSheet(req, res, 'category-form', formLocals(values, errors, cat), 400);
-  };
+  ): void => sheetFail(req, res, 'category-form', formLocals(values, errors, cat));
 
   const fieldErrors = (issues: Array<{ path: PropertyKey[] }>): Partial<Record<Field, string>> => {
     const errors: Partial<Record<Field, string>> = {};
@@ -108,9 +99,7 @@ export function categoriesRouter(ctx: RouteCtx): Router {
   const catOr404 = (req: Request, res: Response): Category | undefined => {
     const id = Number(req.params['id']);
     const cat = Number.isInteger(id) ? repo.getCategory(id) : undefined;
-    if (!cat) {
-      res.status(404).render('error', { title: 'Not found', message: "We couldn't find that category." });
-    }
+    if (!cat) notFound(res, 'category');
     return cat;
   };
 

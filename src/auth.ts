@@ -21,7 +21,7 @@ export const MAX_PASSWORD_LENGTH = 200;
  * The login page is on the public internet, so bots must not be able to fill the sessions
  * table with month-long rows. Signing in regenerates the session with the full lifetime.
  */
-export const LOGIN_PAGE_SESSION_MS = 2 * 60 * 60 * 1000;
+const LOGIN_PAGE_SESSION_MS = 2 * 60 * 60 * 1000;
 export const TOO_MANY_MESSAGE = 'Too many attempts. Try again later.';
 export const WRONG_PASSWORD_MESSAGE = "That name or password isn't right. Try again.";
 
@@ -39,7 +39,7 @@ export async function verifyPassword(plain: unknown, hash: string): Promise<bool
   return bcrypt.compare(plain, hash);
 }
 
-export const BCRYPT_COST = 12;
+const BCRYPT_COST = 12;
 export const hashPassword = (plain: string): Promise<string> => bcrypt.hash(plain, BCRYPT_COST);
 
 // Compared against when the name doesn't exist, so a wrong name takes as long as a wrong
@@ -57,7 +57,7 @@ export async function verifyLogin(repo: AuthRepo, username: unknown, password: u
 
 // ---------- session store (SQLite, via repo) ----------
 
-export class SqliteSessionStore extends session.Store {
+class SqliteSessionStore extends session.Store {
   private timer: NodeJS.Timeout;
 
   constructor(

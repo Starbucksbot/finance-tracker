@@ -2,8 +2,8 @@
 export type Month = string;
 
 /** Years the app accepts. Anything outside is a typo or a crafted URL. */
-export const MIN_YEAR = 1970;
-export const MAX_YEAR = 2100;
+const MIN_YEAR = 1970;
+const MAX_YEAR = 2100;
 const yearOk = (y: number): boolean => y >= MIN_YEAR && y <= MAX_YEAR;
 
 export const isMonth = (s: string): boolean =>
@@ -17,9 +17,14 @@ export function isDate(s: string): boolean {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
+/** Months since year 0, so month arithmetic is plain subtraction. */
+const monthIndex = (month: Month): number => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7)) - 1;
+
+/** How many months from `from` to `to` ('2026-12' → '2027-05' is 5). */
+export const monthsBetween = (from: Month, to: Month): number => monthIndex(to) - monthIndex(from);
+
 export function shiftMonth(month: Month, delta: number): Month {
-  const [y, m] = month.split('-').map(Number) as [number, number];
-  const idx = y * 12 + (m - 1) + delta;
+  const idx = monthIndex(month) + delta;
   const year = String(Math.floor(idx / 12)).padStart(4, '0');
   return `${year}-${String((idx % 12) + 1).padStart(2, '0')}`;
 }
@@ -63,6 +68,11 @@ const utcFmt = (opts: Intl.DateTimeFormatOptions): Intl.DateTimeFormat =>
 
 const asUtc = (date: string): Date => new Date(`${date}T00:00:00Z`);
 
+/** 'YYYY-MM-DD' moved by `delta` days. */
+export const shiftDay = (date: string, delta: number): string =>
+  new Date(asUtc(date).getTime() + delta * 86_400_000).toISOString().slice(0, 10);
+export const nextDay = (date: string): string => shiftDay(date, 1);
+
 /** "March 2026" */
 export function monthLabel(month: Month): string {
   return utcFmt({ month: 'long', year: 'numeric' }).format(asUtc(`${month}-01`));
@@ -71,8 +81,7 @@ export function monthLabel(month: Month): string {
 /** "Today", "Yesterday", otherwise "Fri, Mar 14". */
 export function dayLabel(date: string, today: string): string {
   if (date === today) return 'Today';
-  const yesterday = new Date(asUtc(today).getTime() - 86_400_000).toISOString().slice(0, 10);
-  if (date === yesterday) return 'Yesterday';
+  if (date === shiftDay(today, -1)) return 'Yesterday';
   return utcFmt({ weekday: 'short', month: 'short', day: 'numeric' }).format(asUtc(date));
 }
 

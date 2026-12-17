@@ -1,14 +1,13 @@
 import { Router, type Request } from 'express';
 import { buildCsv, csvFilename } from '../csv.js';
-import { currentMonth, isMonth, monthLabel, monthName, shiftMonth, type Month } from '../months.js';
-import { isHtmx, type RouteCtx } from './ctx.js';
+import { isMonth, monthLabel, monthName, shiftMonth, type Month } from '../months.js';
+import { isHtmx, renderError, type RouteCtx } from './ctx.js';
 
 const RANGE_ERROR = "Pick a start month that's the same as or before the end month.";
 
 export function exportRouter(ctx: RouteCtx): Router {
-  const { repo, config } = ctx;
+  const { repo } = ctx;
   const router = Router();
-  const nowMonth = (): Month => currentMonth(config.TZ, new Date(ctx.now()));
 
   const range = (req: Request): { from: Month; to: Month } | null => {
     const from = req.query['from'];
@@ -33,7 +32,7 @@ export function exportRouter(ctx: RouteCtx): Router {
   }
 
   router.get('/export', (req, res) => {
-    const m = nowMonth();
+    const m = ctx.thisMonth();
     const quick = {
       thisMonth: { from: m, to: m },
       last3: { from: shiftMonth(m, -2), to: m },
@@ -65,7 +64,7 @@ export function exportRouter(ctx: RouteCtx): Router {
   router.get('/export.csv', (req, res) => {
     const r = range(req);
     if (!r) {
-      res.status(400).render('error', { title: 'Check the months', message: RANGE_ERROR });
+      renderError(res, 400, 'Check the months', RANGE_ERROR);
       return;
     }
     const csv = buildCsv(repo.listEntriesBetween(r.from, r.to));

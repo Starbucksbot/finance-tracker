@@ -1,8 +1,7 @@
 import Database from 'better-sqlite3';
-import { readFileSync } from 'node:fs';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { migrate, openDb } from '../src/db/index.js';
+import { loadMigrations, migrate, openDb } from '../src/db/index.js';
 import { createAuthRepo, createRepo } from '../src/db/repo.js';
 import { addUser, attempt, cookieOf, makeApp, signInAs } from './helpers.js';
 
@@ -160,10 +159,7 @@ describe('accounts: upgrading a database from before accounts', () => {
   it('keeps every row, and the first account takes over the old data', () => {
     const db = new Database(':memory:');
     // Build a version-2 database the way the previous release did.
-    migrate(db, [
-      readFileSync(new URL('../src/db/schema.sql', import.meta.url), 'utf8'),
-      'CREATE TABLE sessions (sid TEXT PRIMARY KEY, data TEXT NOT NULL, expires INTEGER NOT NULL);',
-    ]);
+    migrate(db, loadMigrations().slice(0, 2));
     db.prepare("INSERT INTO categories (name, kind) VALUES ('Groceries', 'expense'), ('Salary', 'income')").run();
     db.prepare("INSERT INTO entries (date, amount_cents, category_id, note) VALUES ('2026-03-01', 1234, 1, 'old')").run();
     db.prepare("INSERT INTO budgets (category_id, month, limit_cents) VALUES (1, '2026-03', 5000)").run();
@@ -171,7 +167,7 @@ describe('accounts: upgrading a database from before accounts', () => {
     db.pragma('foreign_keys = ON');
 
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(4);
+    expect(db.pragma('user_version', { simple: true })).toBe(5);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(db.prepare('SELECT COUNT(*) AS n FROM sessions').get()).toEqual({ n: 0 });
     expect(db.pragma('foreign_key_check')).toEqual([]);
@@ -185,6 +181,10 @@ describe('accounts: upgrading a database from before accounts', () => {
     const mine = createRepo(db, (first as { id: number }).id);
     expect(mine.listCategories().map((c) => c.name).sort()).toEqual(['Groceries', 'Salary']);
     expect(mine.listEntries('2026-03').map((e) => e.note)).toEqual(['old']);
+    // the old entry now belongs to the first account through its own user_id too
+    const oldId = mine.listEntries('2026-03')[0]!.id;
+    expect(mine.getEntry(oldId)?.note).toBe('old');
+    expect(db.prepare('SELECT user_id FROM entries WHERE id = ?').get(oldId)).toEqual({ user_id: (first as { id: number }).id });
     expect(mine.budgetProgress('2026-03').find((b) => b.name === 'Groceries')?.limitCents).toBe(5000);
     const sams = createRepo(db, (second as { id: number }).id);
     expect(sams.listCategories()).toHaveLength(10);

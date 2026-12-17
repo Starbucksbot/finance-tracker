@@ -1,7 +1,7 @@
 import type { Entry } from './db/repo.js';
 import { centsToInput } from './money.js';
 
-export const CSV_HEADER = ['date', 'type', 'category', 'amount', 'note'] as const;
+const CSV_HEADER = ['date', 'type', 'category', 'amount', 'note'] as const;
 
 /**
  * Spreadsheets run text that starts with = + - @ tab or CR as a formula. Prefix those cells

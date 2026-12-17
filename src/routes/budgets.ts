@@ -1,9 +1,9 @@
 import { Router, type Response } from 'express';
 import { z } from 'zod';
-import type { BudgetRow, BudgetStatus } from '../db/repo.js';
+import { budgetStatus, type BudgetRow, type BudgetStatus } from '../db/repo.js';
 import { centsToInput, formatCents, parseAmount } from '../money.js';
-import { currentMonth, isMonth, monthLabel, monthName, nextMonth, prevMonth, type Month } from '../months.js';
-import { isHtmx, type RouteCtx } from './ctx.js';
+import { isMonth, monthLabel, monthName, nextMonth, prevMonth, type Month } from '../months.js';
+import { isHtmx, notFound, renderError, type RouteCtx } from './ctx.js';
 
 const LIMIT_ERROR = 'Enter an amount like 400 (up to 100,000).';
 
@@ -31,8 +31,7 @@ export function budgetsRouter(ctx: RouteCtx): Router {
   const { repo, config } = ctx;
   const router = Router();
   const money = (c: number): string => formatCents(c, config.CURRENCY);
-  const nowMonth = (): Month => currentMonth(config.TZ, new Date(ctx.now()));
-  const monthFrom = (v: unknown): Month => (typeof v === 'string' && isMonth(v) ? v : nowMonth());
+  const monthFrom = ctx.monthOr;
 
   function present(r: BudgetRow): RowVM {
     const pct = r.ratio === null ? 0 : Math.min(100, Math.round(r.ratio * 100));
@@ -56,7 +55,7 @@ export function budgetsRouter(ctx: RouteCtx): Router {
     const limit = limited.reduce((s, r) => s + (r.limitCents ?? 0), 0);
     const spent = limited.reduce((s, r) => s + r.spentCents, 0);
     const prev = prevMonth(month);
-    const totalTone: BudgetStatus = limit === 0 ? 'none' : spent / limit > 1 ? 'over' : spent / limit >= 0.8 ? 'warn' : 'ok';
+    const totalTone = budgetStatus(spent, limit === 0 ? null : limit);
     return {
       month,
       monthTitle: monthLabel(month),
@@ -74,7 +73,7 @@ export function budgetsRouter(ctx: RouteCtx): Router {
   const rowOr404 = (res: Response, month: Month, id: number): RowVM | undefined => {
     const row = repo.budgetProgress(month).find((r) => r.categoryId === id);
     if (!row) {
-      res.status(404).render('error', { title: 'Not found', message: "We couldn't find that category." });
+      notFound(res, 'category');
       return undefined;
     }
     return present(row);
@@ -123,13 +122,13 @@ export function budgetsRouter(ctx: RouteCtx): Router {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const parsed = postSchema.safeParse(body);
     if (!parsed.success) {
-      res.status(400).render('error', { title: 'Something is off', message: "That didn't look right. Go back and try again." });
+      renderError(res, 400, 'Something is off', "That didn't look right. Go back and try again.");
       return;
     }
     const { categoryId, month, action, limit } = parsed.data;
     const cat = repo.getCategory(categoryId);
     if (!cat || cat.kind !== 'expense') {
-      res.status(400).render('error', { title: 'Something is off', message: 'Budgets are for spending categories only.' });
+      renderError(res, 400, 'Something is off', 'Budgets are for spending categories only.');
       return;
     }
 

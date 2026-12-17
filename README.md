@@ -13,7 +13,7 @@ ports on your router. Nothing goes to a cloud service.
 
 | Screen | What it does |
 |---|---|
-| Overview | Pick a month to see income, spending and what's left over, a donut chart by category and a bar chart of the last 12 months |
+| Overview | Pick a month to see income, spending and what's left over, where the money went by category, and the last 12 months as bars you can tap |
 | Entries | Add, edit and delete entries (it asks before deleting). Switching between Expense and Income shows the matching categories |
 | Budgets | Set a monthly limit per spending category and watch the bar fill up: green under 80 %, amber up to 100 %, red when you're over. "Copy last month" carries the limits forward |
 | Categories | Add, rename, recolor or hide categories. Hiding keeps past entries |
@@ -288,6 +288,12 @@ copy is consistent even while people are using the app. It keeps the newest `BAC
 copies (30 by default), and also makes one at startup if today's is missing. If a backup
 fails, it's logged and the app carries on.
 
+Updates that change how the database is stored also save a copy first, as
+`data/backups/finance-pre-v<N>-YYYY-MM-DD.db`. These are never deleted automatically, so an
+update can always be undone: restore that file the same way as below, and go back to the
+previous version of the code. If the copy can't be saved, the app doesn't start and the log
+says why; nothing is changed.
+
 To restore one:
 
 ```bash
@@ -318,8 +324,7 @@ The login page is on the public internet, so:
 - The session cookie is `HttpOnly`, `SameSite=Strict` and `Secure` in production. It lasts 30
   days and is stored in the database, so restarting the app doesn't sign anyone out.
 - Every form and htmx request carries a CSRF token. The Content-Security-Policy is strict: no
-  inline scripts or styles, and htmx and Chart.js are served by the app itself rather than a
-  CDN.
+  inline scripts or styles, and htmx is served by the app itself rather than a CDN.
 - `trust proxy` is set to exactly one hop. **That's only safe while the port is published on
   `127.0.0.1` alone**, as it is in `docker-compose.yml`. Don't change it to `0.0.0.0`.
 - The CSV export puts a `'` in front of any cell starting with `=`, `+`, `-`, `@`, tab or CR,
@@ -348,7 +353,7 @@ Amounts are stored as whole cents.
 
 ## Working on the code
 
-Built with Node.js 22, TypeScript, Express 4, EJS, htmx, better-sqlite3 and Chart.js.
+Built with Node.js 22 (22.9 or newer), TypeScript, Express 4, EJS, htmx and better-sqlite3.
 
 ```bash
 npm install
@@ -397,13 +402,13 @@ line says "All checks passed." To skip the container part, run
 ```
 src/        app.ts, auth.ts, backup.ts, csv.ts, money.ts, months.ts, db/, routes/
 views/      EJS pages and partials
-public/     app.css, app.js, charts.js, icons
+public/     app.css, app.js, icons
 tools/      users.ts (accounts), clear-sessions.ts
 tests/      Vitest + supertest
 ```
 
-All the SQL is in `src/db/repo.ts`, and all the browser code is in `public/app.js` and
-`public/charts.js`; pages have no inline scripts.
+All the SQL is in `src/db/repo.ts`, and all the browser code is in `public/app.js`; pages
+have no inline scripts. The bars on Overview and Budgets are plain `<progress>` elements.
 
 ## License
 

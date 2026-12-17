@@ -17,7 +17,7 @@ export function addUser(db: Db, username: string, password = PASSWORD, displayNa
   return r.id;
 }
 
-export function testConfig(over: Record<string, string> = {}): Config {
+function testConfig(over: Record<string, string> = {}): Config {
   return loadConfig({
     NODE_ENV: 'test',
     SESSION_SECRET: 's'.repeat(40),

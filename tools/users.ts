@@ -11,7 +11,6 @@
 //   remove <name>       delete the account and ALL its data (asks you to type the name again)
 //
 // Passwords are typed into a hidden prompt and stored only as bcrypt hashes.
-import 'dotenv/config';
 import { createInterface } from 'node:readline/promises';
 import {
   hashPassword,
@@ -94,7 +93,9 @@ async function newPasswordHash(): Promise<string> {
 }
 
 const [command, arg] = process.argv.slice(2);
-const db = openDb(process.env['DB_PATH'] ?? './data/finance.db');
+const db = openDb(process.env['DB_PATH'] ?? './data/finance.db', {
+  snapshotDir: process.env['BACKUP_DIR'] ?? './data/backups',
+});
 const repo = createAuthRepo(db);
 
 const userOrFail = (name: string | undefined) => {

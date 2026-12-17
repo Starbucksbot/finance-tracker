@@ -1,15 +1,45 @@
 import type { Request, Response } from 'express';
 import type { Config } from '../config.js';
 import type { Repo } from '../db/repo.js';
+import { isMonth, todayIn, type Month } from '../months.js';
 
+/** What every signed-in page needs: the person's data, and "today" in the app's time zone. */
 export interface RouteCtx {
   config: Config;
   repo: Repo;
   /** Current time in ms (injectable for tests). */
   now: () => number;
+  /** Today's date ('YYYY-MM-DD') in the configured time zone. */
+  today(): string;
+  /** This month ('YYYY-MM') in the configured time zone. */
+  thisMonth(): Month;
+  /** `v` if it's a real 'YYYY-MM', else this month (a bad ?month= never errors). */
+  monthOr(v: unknown): Month;
+}
+
+export function makeRouteCtx(config: Config, repo: Repo, now: () => number): RouteCtx {
+  const today = (): string => todayIn(config.TZ, new Date(now()));
+  const thisMonth = (): Month => today().slice(0, 7);
+  return {
+    config,
+    repo,
+    now,
+    today,
+    thisMonth,
+    monthOr: (v) => (typeof v === 'string' && isMonth(v) ? v : thisMonth()),
+  };
 }
 
 export const isHtmx = (req: Request): boolean => req.get('HX-Request') === 'true';
+
+/** The plain error page (it picks up the CSRF token and sign-in state from res.locals). */
+export function renderError(res: Response, status: number, title: string, message: string): void {
+  res.status(status).render('error', { title, message });
+}
+
+/** 404 for "that entry", "that category"… */
+export const notFound = (res: Response, what: string): void =>
+  renderError(res, 404, 'Not found', `We couldn't find that ${what}.`);
 
 /**
  * Render a sheet body: a bare fragment for htmx, or a full page (progressive fallback) otherwise.
@@ -27,4 +57,28 @@ export function renderSheet(
   } else {
     res.render('sheet-page', { ...locals, partial, title: locals['title'] ?? 'Money' });
   }
+}
+
+/** A sheet form didn't validate: show it again with its messages (400), inside the open sheet. */
+export function sheetFail(req: Request, res: Response, partial: string, locals: Record<string, unknown>): void {
+  if (isHtmx(req)) res.set({ 'HX-Retarget': '#sheet-body', 'HX-Reswap': 'innerHTML' });
+  renderSheet(req, res, partial, locals, 400);
+}
+
+/**
+ * A sheet form saved: htmx closes the sheet and swaps in the refreshed list (`view`); a plain
+ * browser is sent to `url` (303, so a reload doesn't post again).
+ */
+export function sheetDone(
+  req: Request,
+  res: Response,
+  done: { view: string; locals: Record<string, unknown>; url: string; replaceUrl?: boolean },
+): void {
+  if (!isHtmx(req)) {
+    res.redirect(303, done.url);
+    return;
+  }
+  res.set('HX-Trigger', 'closeSheet');
+  if (done.replaceUrl) res.set('HX-Replace-Url', done.url);
+  res.render(`partials/${done.view}`, done.locals);
 }

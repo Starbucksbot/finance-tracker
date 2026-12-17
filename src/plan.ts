@@ -1,0 +1,167 @@
+// Money math with no database: debt payoff, goal progress, the daily spending allowance.
+// All amounts are integer cents. Interest works the way the app adds it: on the 1st of each
+// month the balance grows by balance × APR / 12. A balance shown today already has this
+// month's interest in it, so a projection pays first, then adds next month's interest.
+
+import { monthsBetween, shiftMonth, type Month } from './months.js';
+
+/** Interest for one month on `owedCents` at `aprBp` basis points a year (24.99 % = 2499). */
+export const monthlyInterest = (owedCents: number, aprBp: number): number =>
+  owedCents > 0 && aprBp > 0 ? Math.round((owedCents * aprBp) / 120_000) : 0;
+
+/** No plan that takes longer than this is shown as a date. */
+const MAX_PAYOFF_MONTHS = 600;
+
+/**
+ * Months until `owedCents` is paid off paying `paymentCents` each month. 0 when nothing is owed.
+ * null when the payment never gets there: it doesn't cover the interest, or it takes longer
+ * than `horizon` months (default 50 years).
+ */
+export function monthsToPayoff(
+  owedCents: number,
+  aprBp: number,
+  paymentCents: number,
+  horizon = MAX_PAYOFF_MONTHS,
+): number | null {
+  if (owedCents <= 0) return 0;
+  if (paymentCents <= 0) return null;
+  let owed = owedCents;
+  for (let m = 1; m <= horizon; m++) {
+    owed -= paymentCents;
+    if (owed <= 0) return m;
+    const interest = monthlyInterest(owed, aprBp);
+    if (interest >= paymentCents) return null; // it would never shrink
+    owed += interest;
+  }
+  return null;
+}
+
+/** The smallest monthly payment that clears `owedCents` within `months` months. */
+export function paymentFor(owedCents: number, aprBp: number, months: number): number {
+  if (owedCents <= 0) return 0;
+  const n = Math.max(1, Math.floor(months));
+  const fits = (p: number): boolean => monthsToPayoff(owedCents, aprBp, p, n) !== null;
+  // Paying it all at once always fits; a bigger payment never takes longer. Binary search.
+  let lo = Math.max(1, Math.ceil(owedCents / n));
+  let hi = owedCents;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (fits(mid)) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+/** Months from `from` to `to` counting both ends ('2026-12' → '2027-05' is 6). At least 1. */
+export const monthsInclusive = (from: Month, to: Month): number => Math.max(1, monthsBetween(from, to) + 1);
+
+export interface DebtPlan {
+  /** What's paid each month in this projection: the planned payment, else the minimum. */
+  paymentCents: number | null;
+  /** Months left at that payment; null = never at this payment (or no payment set). */
+  months: number | null;
+  /** The month the last payment lands, e.g. '2027-05'. */
+  doneBy: Month | null;
+  /** This month's interest at the current balance. */
+  interestCents: number;
+}
+
+export function debtPlan(
+  owedCents: number,
+  aprBp: number,
+  planCents: number | null,
+  minCents: number | null,
+  thisMonth: Month,
+): DebtPlan {
+  const paymentCents = planCents ?? minCents;
+  const months = paymentCents === null ? null : monthsToPayoff(owedCents, aprBp, paymentCents);
+  return {
+    paymentCents,
+    months,
+    doneBy: months === null ? null : months === 0 ? thisMonth : shiftMonth(thisMonth, months - 1),
+    interestCents: monthlyInterest(owedCents, aprBp),
+  };
+}
+
+export type GoalStatus = 'done' | 'on_track' | 'behind' | 'no_date';
+
+export interface GoalProgress {
+  /** 0–1. */
+  pct: number;
+  status: GoalStatus;
+  /** Monthly amount needed to make the date (payment for payoff, saving for save). null if done or no date. */
+  neededCents: number | null;
+}
+
+/** Paying a debt down to zero, ideally by `byMonth`. */
+export function payoffProgress(
+  startCents: number,
+  owedCents: number,
+  aprBp: number,
+  paymentCents: number | null,
+  byMonth: Month | null,
+  thisMonth: Month,
+): GoalProgress {
+  if (owedCents <= 0) return { pct: 1, status: 'done', neededCents: null };
+  const pct = startCents > 0 ? clamp01((startCents - owedCents) / startCents) : 0;
+  if (!byMonth) return { pct, status: 'no_date', neededCents: null };
+  const monthsLeft = monthsInclusive(thisMonth, byMonth);
+  const neededCents = byMonth < thisMonth ? owedCents : paymentFor(owedCents, aprBp, monthsLeft);
+  const months = paymentCents === null ? null : monthsToPayoff(owedCents, aprBp, paymentCents, Math.max(MAX_PAYOFF_MONTHS, monthsLeft));
+  const onTrack = byMonth >= thisMonth && months !== null && months <= monthsLeft;
+  return { pct, status: onTrack ? 'on_track' : 'behind', neededCents };
+}
+
+/**
+ * Saving up to `targetCents`, ideally by `byMonth`. There's no saving plan to project from, so
+ * "on track" means: at least as far along as an even pace from the start would be by now.
+ */
+export function saveProgress(
+  targetCents: number,
+  savedCents: number,
+  byMonth: Month | null,
+  startMonth: Month,
+  thisMonth: Month,
+): GoalProgress {
+  if (savedCents >= targetCents) return { pct: 1, status: 'done', neededCents: null };
+  const pct = clamp01(savedCents / targetCents);
+  if (!byMonth) return { pct, status: 'no_date', neededCents: null };
+  const left = targetCents - Math.max(0, savedCents);
+  const monthsLeft = byMonth < thisMonth ? 1 : monthsInclusive(thisMonth, byMonth);
+  const neededCents = Math.ceil(left / monthsLeft);
+  const total = monthsInclusive(startMonth, byMonth);
+  const elapsed = Math.min(total, monthsInclusive(startMonth, thisMonth) - 1);
+  const onTrack = byMonth >= thisMonth && pct >= elapsed / total;
+  return { pct, status: onTrack ? 'on_track' : 'behind', neededCents };
+}
+
+export interface Allowance {
+  /** Sum of this month's category budgets; 0 = no budgets set (no allowance). */
+  monthBudgetCents: number;
+  /** Even share of what's left of the budget for each remaining day, today included. */
+  dailyCents: number | null;
+  /** dailyCents − spent today. Below zero = over for today. */
+  leftTodayCents: number | null;
+  /** Days left in the month, today included. */
+  daysLeft: number;
+}
+
+/**
+ * The one daily-allowance rule: (budget left at the start of today ÷ days left including today)
+ * − spent today.
+ */
+export function dailyAllowance(
+  monthBudgetCents: number,
+  spentBeforeTodayCents: number,
+  spentTodayCents: number,
+  today: string,
+): Allowance {
+  const [y, m, d] = today.split('-').map(Number) as [number, number, number];
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const daysLeft = daysInMonth - d + 1;
+  if (monthBudgetCents <= 0) return { monthBudgetCents: 0, dailyCents: null, leftTodayCents: null, daysLeft };
+  const dailyCents = Math.max(0, Math.floor((monthBudgetCents - spentBeforeTodayCents) / daysLeft));
+  return { monthBudgetCents, dailyCents, leftTodayCents: dailyCents - spentTodayCents, daysLeft };
+}
+
+const clamp01 = (n: number): number => Math.min(1, Math.max(0, n));

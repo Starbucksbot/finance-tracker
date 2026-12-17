@@ -15,36 +15,39 @@
     </div>
   </div>
 
-  <section class="panel" aria-labelledby="h-donut">
-    <h2 id="h-donut">Where your money went</h2>
+  <section class="panel" aria-labelledby="h-cats">
+    <h2 id="h-cats">Where your money went</h2>
     <% if (!spend.length) { %>
       <p class="muted pad">No spending yet in <%= monthTitle %>.</p>
     <% } else { %>
-      <div class="donut-wrap">
-        <canvas data-chart="<%= JSON.stringify({ type: 'donut', data: chartData.donut }) %>" role="img"
-                aria-label="Donut chart of spending by category. The list below has the same numbers."></canvas>
-        <div class="donut-mid"><small>Spent</small><strong><%= money(totals.spentCents) %></strong></div>
-      </div>
       <ul class="legend">
         <% spend.forEach(function (s) { %>
-          <li><i class="dot cat-<%= s.categoryId %>" aria-hidden="true"></i><span><%= s.name %></span><em><%= s.percentLabel %></em><b><%= money(s.cents) %></b></li>
+          <li class="cat-<%= s.categoryId %>">
+            <div class="lrow"><i class="dot" aria-hidden="true"></i><span><%= s.name %></span><em><%= s.percentLabel %></em><b><%= money(s.cents) %></b></div>
+            <progress class="share" max="100" value="<%= s.bar %>" aria-hidden="true"></progress>
+          </li>
         <% }); %>
       </ul>
     <% } %>
   </section>
 
-  <section class="panel" aria-labelledby="h-bars">
-    <h2 id="h-bars">Last 12 months</h2>
-    <div class="bars-wrap">
-      <canvas data-chart="<%= JSON.stringify({ type: 'bars', data: chartData.bars }) %>" role="img"
-              aria-label="Bar chart of spending for the last 12 months"></canvas>
-    </div>
-    <p class="hint">Tap a bar to see that month.</p>
+  <section class="panel" aria-labelledby="h-months">
+    <h2 id="h-months">Last 12 months</h2>
+    <ol class="months">
+      <% series.forEach(function (p) { %>
+        <li>
+          <a class="mrow<%= p.month === month ? ' on' : '' %>" href="/?month=<%= p.month %>"<% if (p.month === month) { %> aria-current="page"<% } %>>
+            <span class="mlabel"><%= p.label %></span>
+            <progress class="share" max="<%= seriesMax %>" value="<%= p.cents %>" aria-hidden="true"></progress>
+            <b><%= money(p.cents) %></b>
+          </a>
+        </li>
+      <% }); %>
+    </ol>
+    <p class="hint">Tap a month to see it.</p>
   </section>
 
   <a class="btn btn-primary add-btn" href="/entries/new?month=<%= month %>">Add entry</a>
 </main>
-<script src="/vendor/chart.umd.min.js" defer></script>
-<script src="/charts.js" defer></script>
 <%- include('partials/nav') %>
 <%- include('partials/foot') %>

@@ -1,4 +1,3 @@
-import 'dotenv/config';
 import { createApp } from './app.js';
 import { startBackups } from './backup.js';
 import { loadConfig, type Config } from './config.js';
@@ -21,11 +20,12 @@ try {
 
 let db: Db;
 try {
-  db = openDb(config.DB_PATH);
+  db = openDb(config.DB_PATH, { snapshotDir: config.BACKUP_DIR });
 } catch (err) {
   const e = err as NodeJS.ErrnoException;
-  const hint = /EACCES|EPERM|CANTOPEN|READONLY/.test(`${e.code ?? ''} ${e.message}`)
-    ? '\n  The app runs as user id 1000. On the server run: sudo chown -R 1000:1000 data'
+  const hint = /EACCES|EPERM|CANTOPEN|READONLY|IOERR|FULL/.test(`${e.code ?? ''} ${e.message}`)
+    ? `\n  The app runs as user id 1000 and needs to write to ${config.DB_PATH} and ${config.BACKUP_DIR}.` +
+      '\n  On the server run: sudo chown -R 1000:1000 data   (and check the disk isn\'t full: df -h)'
     : '';
   fail(`Cannot open the database at ${config.DB_PATH}: ${e.message}${hint}`);
 }

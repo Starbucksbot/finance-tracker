@@ -216,3 +216,18 @@ describe('categories', () => {
     expect(res.headers['content-type']).toMatch(/javascript/);
   });
 });
+
+describe('editing an entry tied to a card', () => {
+  it("says so instead of pretending, when the change doesn't fit (income on a card)", async () => {
+    const s = await signIn();
+    const repo = createRepo(s.db, s.userId);
+    const c = (n: string) => repo.listCategories().find((x) => x.name === n)!.id;
+    const card = repo.createAccount({ name: 'Visa', kind: 'card', openingCents: 0 }, '2026-03-01');
+    if (!card.ok) throw new Error('card');
+    const id = repo.createEntry({ date: '2026-03-02', amountCents: 300, categoryId: c('Groceries'), note: '', accountId: card.id });
+    const res = await s.post(`/entries/${id}`, { type: 'income', amount: '3', date: '2026-03-02', categoryId: String(c('Salary')), month: '2026-03' });
+    expect(res.status).toBe(400);
+    expect(res.text).toContain('Couldn&#39;t save');
+    expect(repo.getEntry(id)?.categoryKind).toBe('expense');
+  });
+});

@@ -114,7 +114,9 @@ describe('overview percentages', () => {
   it('a tiny share of spending reads "<1%", never "0%"', async () => {
     const { db, get } = await signIn();
     const cat = (n: string) => (db.prepare('SELECT id FROM categories WHERE name = ?').get(n) as { id: number }).id;
-    const ins = db.prepare('INSERT INTO entries (date, amount_cents, category_id) VALUES (?, ?, ?)');
+    const ins = db.prepare(
+      'INSERT INTO entries (user_id, kind, date, amount_cents, category_id) SELECT user_id, kind, ?, ?, id FROM categories WHERE id = ?',
+    );
     ins.run('2026-03-02', 1_000_000, cat('Rent'));
     ins.run('2026-03-03', 100, cat('Groceries'));
     const html = (await get('/?month=2026-03')).text;

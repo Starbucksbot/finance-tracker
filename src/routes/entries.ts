@@ -2,11 +2,8 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { Category, Entry } from '../db/repo.js';
 import { parseAmount, centsToInput } from '../money.js';
-import {
-  currentMonth, dayLabel, isDate, isMonth, monthLabel, nextMonth, prevMonth, shortDate, todayIn,
-  type Month,
-} from '../months.js';
-import { isHtmx, renderSheet, type RouteCtx } from './ctx.js';
+import { dayLabel, isDate, monthLabel, nextMonth, prevMonth, shortDate, type Month } from '../months.js';
+import { notFound, renderError, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
 
 const MSG = {
   type: 'Choose Expense or Income.',
@@ -66,10 +63,9 @@ function groupByDay(entries: Entry[], today: string): Array<{ label: string; ent
 }
 
 export function entriesRouter(ctx: RouteCtx): Router {
-  const { config, repo } = ctx;
+  const { repo, today } = ctx;
   const router = Router();
-  const today = (): string => todayIn(config.TZ, new Date(ctx.now()));
-  const monthFrom = (v: unknown): Month => (typeof v === 'string' && isMonth(v) ? v : currentMonth(config.TZ, new Date(ctx.now())));
+  const monthFrom = ctx.monthOr;
 
   const viewLocals = (month: Month): Record<string, unknown> => {
     const t = today();
@@ -117,12 +113,7 @@ export function entriesRouter(ctx: RouteCtx): Router {
   /** Success: show the refreshed month; for htmx also close the sheet. */
   const done = (req: Request, res: Response, entryDate: string): void => {
     const month = entryDate.slice(0, 7);
-    if (isHtmx(req)) {
-      res.set({ 'HX-Trigger': 'closeSheet', 'HX-Replace-Url': `/entries?month=${month}` });
-      res.render('partials/entries-view', viewLocals(month));
-    } else {
-      res.redirect(303, `/entries?month=${month}`);
-    }
+    sheetDone(req, res, { view: 'entries-view', locals: viewLocals(month), url: `/entries?month=${month}`, replaceUrl: true });
   };
 
   router.get('/entries', (req, res) => {
@@ -157,8 +148,7 @@ export function entriesRouter(ctx: RouteCtx): Router {
     if (parsed.success && Object.keys(errors).length === 0) {
       return { ok: true as const, data: parsed.data };
     }
-    if (isHtmx(req)) res.set({ 'HX-Retarget': '#sheet-body', 'HX-Reswap': 'innerHTML' });
-    renderSheet(req, res, 'entry-form', formLocals(month, values, errors, entryId), 400);
+    sheetFail(req, res, 'entry-form', formLocals(month, values, errors, entryId));
     return { ok: false as const };
   };
 
@@ -174,9 +164,7 @@ export function entriesRouter(ctx: RouteCtx): Router {
   const entryOr404 = (req: Request, res: Response): Entry | undefined => {
     const id = Number(req.params['id']);
     const entry = Number.isInteger(id) ? repo.getEntry(id) : undefined;
-    if (!entry) {
-      res.status(404).render('error', { title: 'Not found', message: "We couldn't find that entry.", signedIn: true });
-    }
+    if (!entry) notFound(res, 'entry');
     return entry;
   };
 
@@ -199,7 +187,11 @@ export function entriesRouter(ctx: RouteCtx): Router {
     const month = monthFrom((req.body as Record<string, unknown>)['month']);
     const r = parse(req, res, month, e.id);
     if (!r.ok) return;
-    repo.updateEntry(e.id, { date: r.data.date, amountCents: r.data.amount, categoryId: r.data.categoryId, note: r.data.note });
+    if (!repo.updateEntry(e.id, { date: r.data.date, amountCents: r.data.amount, categoryId: r.data.categoryId, note: r.data.note })) {
+      // e.g. income picked for spending that was on a card: nothing was saved, so don't say it was.
+      renderError(res, 400, "Couldn't save", "That change doesn't fit this entry. Go back and pick another category.");
+      return;
+    }
     done(req, res, r.data.date);
   });
 

@@ -12,7 +12,7 @@ export default [
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'script',
-      globals: { ...globals.browser, Chart: 'readonly' },
+      globals: globals.browser,
     },
     rules: {
       ...js.configs.recommended.rules,

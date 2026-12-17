@@ -51,7 +51,7 @@ describe('runBackup', () => {
     const copy = new Database(path!, { readonly: true });
     expect(copy.pragma('integrity_check', { simple: true })).toBe('ok');
     expect(copy.prepare('SELECT note FROM entries').all()).toEqual([{ note: 'kept' }]);
-    expect(copy.pragma('user_version', { simple: true })).toBe(4);
+    expect(copy.pragma('user_version', { simple: true })).toBe(5);
     copy.close();
   });
 
@@ -172,5 +172,119 @@ describe('startBackups', () => {
     await expect(job.startup).resolves.toBeUndefined();
     expect(logs.some((l) => l.startsWith('backup failed'))).toBe(true);
     await job.stop();
+  });
+});
+
+describe('copy before upgrading', () => {
+  const withDir = async (fn: (dir: string) => Promise<void> | void) => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const dir = mkdtempSync(join(tmpdir(), 'fin-pre-'));
+    try { await fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+
+  it('saves the old database before pending migrations, then upgrades', () => withDir(async (dir) => {
+    const { default: Database } = await import('better-sqlite3');
+    const { existsSync } = await import('node:fs');
+    const { loadMigrations, migrate, openDb } = await import('../src/db/index.js');
+    const path = join(dir, 'finance.db');
+    const old = new Database(path);
+    migrate(old, loadMigrations().slice(0, 4));
+    old.prepare("INSERT INTO users (username, display_name, password_hash) VALUES ('me', 'Me', 'h')").run();
+    old.close();
+
+    const db = openDb(path, { snapshotDir: join(dir, 'backups'), today: '2026-12-17' });
+    const n = loadMigrations().length;
+    expect(db.pragma('user_version', { simple: true })).toBe(n);
+    db.close();
+    const copy = new Database(join(dir, 'backups', `finance-pre-v${n}-2026-12-17.db`), { readonly: true });
+    expect(copy.pragma('user_version', { simple: true })).toBe(4); // the state before upgrading
+    expect(copy.prepare('SELECT username FROM users').all()).toEqual([{ username: 'me' }]);
+    copy.close();
+    // up to date: no new copy
+    openDb(path, { snapshotDir: join(dir, 'backups2'), today: '2026-12-18' }).close();
+    expect(existsSync(join(dir, 'backups2'))).toBe(false);
+  }));
+
+  it('a brand-new database gets no copy (nothing to lose)', () => withDir(async (dir) => {
+    const { existsSync } = await import('node:fs');
+    const { openDb } = await import('../src/db/index.js');
+    openDb(join(dir, 'new.db'), { snapshotDir: join(dir, 'backups') }).close();
+    expect(existsSync(join(dir, 'backups'))).toBe(false);
+  }));
+
+  it("if the copy can't be written, nothing is upgraded and the error says why", () => withDir(async (dir) => {
+    const { default: Database } = await import('better-sqlite3');
+    const { writeFileSync } = await import('node:fs');
+    const { loadMigrations, migrate, openDb } = await import('../src/db/index.js');
+    const path = join(dir, 'finance.db');
+    const old = new Database(path);
+    migrate(old, loadMigrations().slice(0, 4));
+    old.close();
+    writeFileSync(join(dir, 'not-a-dir'), 'x'); // a file where the folder should be
+    expect(() => openDb(path, { snapshotDir: join(dir, 'not-a-dir') })).toThrow(/Couldn't save a copy of the database/);
+    const still = new Database(path, { readonly: true });
+    expect(still.pragma('user_version', { simple: true })).toBe(4);
+    still.close();
+  }));
+
+  it('the nightly pruning never deletes these copies', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../src/backup.ts', import.meta.url), 'utf8');
+    expect(/const BACKUP_RE = (\/.*\/);/.exec(src)?.[1]).toBe('/^finance-\\d{4}-\\d{2}-\\d{2}\\.db$/');
+    expect(/^finance-\d{4}-\d{2}-\d{2}\.db$/.test('finance-pre-v5-2026-12-17.db')).toBe(false);
+  });
+});
+
+describe('copy before upgrading: interrupted copies', () => {
+  it('a half-written copy from a cut-short start is never mistaken for a finished one', async () => {
+    const { default: Database } = await import('better-sqlite3');
+    const { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { loadMigrations, migrate, openDb } = await import('../src/db/index.js');
+    const dir = mkdtempSync(join(tmpdir(), 'fin-pre-'));
+    try {
+      const path = join(dir, 'finance.db');
+      const old = new Database(path);
+      migrate(old, loadMigrations().slice(0, 4));
+      old.prepare("INSERT INTO users (username, display_name, password_hash) VALUES ('me', 'Me', 'h')").run();
+      old.close();
+      const bk = join(dir, 'backups');
+      mkdirSync(bk);
+      const n = loadMigrations().length;
+      const name = join(bk, `finance-pre-v${n}-2026-12-17.db`);
+      writeFileSync(`${name}.partial`, 'garbage from a killed copy');
+      openDb(path, { snapshotDir: bk, today: '2026-12-17' }).close();
+      expect(existsSync(`${name}.partial`)).toBe(false);
+      const copy = new Database(name, { readonly: true });
+      expect(copy.pragma('user_version', { simple: true })).toBe(4);
+      expect(copy.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 1 });
+      copy.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a failed copy keeps SQLite's error code, so the startup hint can say how to fix it", async () => {
+    const { default: Database } = await import('better-sqlite3');
+    const { mkdtempSync, mkdirSync, chmodSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { loadMigrations, migrate, openDb } = await import('../src/db/index.js');
+    const dir = mkdtempSync(join(tmpdir(), 'fin-pre-'));
+    const bk = join(dir, 'backups');
+    try {
+      const path = join(dir, 'finance.db');
+      const old = new Database(path);
+      migrate(old, loadMigrations().slice(0, 4));
+      old.close();
+      mkdirSync(bk);
+      chmodSync(bk, 0o555);
+      let code: unknown;
+      try { openDb(path, { snapshotDir: bk }); } catch (err) { code = (err as NodeJS.ErrnoException).code; }
+      if (process.getuid?.() !== 0) expect(String(code)).toMatch(/CANTOPEN|READONLY|EACCES|IOERR/);
+    } finally {
+      chmodSync(bk, 0o755);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

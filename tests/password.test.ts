@@ -1,7 +1,8 @@
 import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { migrate, openDb } from '../src/db/index.js';
+import Database from 'better-sqlite3';
+import { loadMigrations, migrate, openDb } from '../src/db/index.js';
 import { createAuthRepo } from '../src/db/repo.js';
 import { attempt, cookieOf, csrfFrom, makeApp, PASSWORD, USERNAME } from './helpers.js';
 import type express from 'express';
@@ -246,12 +247,11 @@ describe('repo: temporary passwords', () => {
   });
 
   it('migration 4 keeps existing accounts on their own passwords', () => {
-    const db = openDb(':memory:');
-    db.pragma('user_version = 3');
-    db.exec('ALTER TABLE users DROP COLUMN must_change_password');
+    const db = new Database(':memory:');
+    migrate(db, loadMigrations().slice(0, 3));
     db.prepare("INSERT INTO users (username, display_name, password_hash) VALUES ('old', 'Old', 'h')").run();
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(4);
+    expect(db.pragma('user_version', { simple: true })).toBe(loadMigrations().length);
     expect(createAuthRepo(db).getUserByUsername('old')?.mustChangePassword).toBe(false);
     expect(() => db.prepare("UPDATE users SET must_change_password = 2 WHERE username = 'old'").run()).toThrow();
   });

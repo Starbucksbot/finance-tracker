@@ -114,10 +114,10 @@ for p in / /entries /budgets /categories /export /more "/?month=0000-01"; do
 done
 ok "every page renders signed in"
 
-for p in /app.css /app.js /charts.js /vendor/htmx.min.js /vendor/chart.umd.min.js /manifest.webmanifest /icon-512.png /robots.txt; do
+for p in /app.css /app.js /vendor/htmx.min.js /manifest.webmanifest /icon-512.png /robots.txt; do
   [[ "$(code "$B$p")" == 200 ]] || die "GET $p"
 done
-ok "static files, vendored htmx and Chart.js, manifest"
+ok "static files, vendored htmx, manifest"
 
 APP="$(curl -s "${H[@]}" -b "$JAR" "$B/more")"
 T2="$(grep -o 'name="_csrf" value="[0-9a-f]*"' <<<"$APP" | head -1 | sed 's/.*value="//;s/"//')"

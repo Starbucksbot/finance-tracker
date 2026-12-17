@@ -1,14 +1,40 @@
 import Database from 'better-sqlite3';
-import { mkdirSync, readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 export type Db = Database.Database;
 
 /** Ordered migrations. Index + 1 == PRAGMA user_version after it ran. Append only. */
-function loadMigrations(): string[] {
+export function loadMigrations(): string[] {
   return [
-    // 1: categories, entries, budgets
-    readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'),
+    // 1: categories, entries, budgets (the first release; later migrations rebuild these)
+    `CREATE TABLE categories (
+  id          INTEGER PRIMARY KEY,
+  name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  kind        TEXT NOT NULL CHECK (kind IN ('expense','income')),
+  color       TEXT NOT NULL DEFAULT '#7F77DD',
+  archived    INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE entries (
+  id           INTEGER PRIMARY KEY,
+  date         TEXT NOT NULL CHECK (date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  category_id  INTEGER NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
+  note         TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 200),
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX entries_date ON entries(date);
+CREATE INDEX entries_cat_date ON entries(category_id, date);
+
+CREATE TABLE budgets (
+  category_id  INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+  month        TEXT NOT NULL CHECK (month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+  limit_cents  INTEGER NOT NULL CHECK (limit_cents > 0),
+  PRIMARY KEY (category_id, month)
+);`,
     // 2: sessions for express-session
     `CREATE TABLE sessions (
        sid     TEXT PRIMARY KEY,
@@ -45,6 +71,81 @@ function loadMigrations(): string[] {
     // 4: a temporary password set on the server must be replaced by its owner at first sign-in.
     `ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0
        CHECK (must_change_password IN (0, 1));`,
+    // 5: money accounts (checking, savings, cards, loans), goals, and entries that know their
+    // owner, what kind of move they are, and which account(s) they touch. Balances are never
+    // stored: each one is its opening balance plus the entries on it.
+    // Entries from before this keep account_id NULL: they stay as history and move no balance.
+    `CREATE TABLE accounts (
+       id               INTEGER PRIMARY KEY,
+       user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       name             TEXT NOT NULL COLLATE NOCASE CHECK (length(name) BETWEEN 1 AND 40),
+       kind             TEXT NOT NULL CHECK (kind IN ('checking','savings','card','loan')),
+       -- cash: what's in it (may be below zero); card/loan: what's owed (never below zero)
+       opening_cents    INTEGER NOT NULL DEFAULT 0
+                        CHECK (abs(opening_cents) <= 100000000000
+                               AND (kind IN ('checking','savings') OR opening_cents >= 0)),
+       apr_bp           INTEGER NOT NULL DEFAULT 0 CHECK (apr_bp BETWEEN 0 AND 10000), -- 24.99 % = 2499
+       plan_cents       INTEGER CHECK (plan_cents BETWEEN 1 AND 10000000),   -- planned monthly payment
+       min_cents        INTEGER CHECK (min_cents BETWEEN 1 AND 10000000),    -- minimum payment
+       due_day          INTEGER CHECK (due_day BETWEEN 1 AND 31),
+       color            TEXT NOT NULL DEFAULT '#7F77DD'
+                        CHECK (color GLOB '#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]'),
+       -- loans: last month whose interest was added (on its 1st); never earlier than the month it
+       -- was made. Cards get interest from the statement instead (paid in full = none charged).
+       interest_through TEXT NOT NULL CHECK (interest_through GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+       archived         INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+       created_at       TEXT NOT NULL DEFAULT (datetime('now')),
+       UNIQUE (user_id, name),
+       CHECK (kind IN ('card','loan')
+              OR (apr_bp = 0 AND plan_cents IS NULL AND min_cents IS NULL AND due_day IS NULL))
+     );
+     CREATE INDEX accounts_user ON accounts(user_id, kind);
+
+     CREATE TABLE entries_new (
+       id            INTEGER PRIMARY KEY,
+       user_id       INTEGER REFERENCES users(id) ON DELETE CASCADE, -- NULL only for data from before accounts
+       kind          TEXT NOT NULL CHECK (kind IN ('expense','income','payment','transfer','adjust','interest')),
+       date          TEXT NOT NULL CHECK (date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+       -- always above zero, except a balance fix, which is the signed difference
+       amount_cents  INTEGER NOT NULL CHECK (CASE WHEN kind = 'adjust' THEN amount_cents <> 0 ELSE amount_cents > 0 END
+                                             AND abs(amount_cents) <= 100000000000),
+       category_id   INTEGER REFERENCES categories(id) ON DELETE RESTRICT,
+       account_id    INTEGER REFERENCES accounts(id) ON DELETE RESTRICT, -- paid from / paid into / fixed
+       to_account_id INTEGER REFERENCES accounts(id) ON DELETE RESTRICT, -- debt paid / money moved to
+       note          TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 200),
+       created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+       updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+       CHECK ((kind IN ('expense','income')) = (category_id IS NOT NULL)),
+       CHECK (kind IN ('expense','income') OR account_id IS NOT NULL),
+       CHECK ((kind IN ('payment','transfer')) = (to_account_id IS NOT NULL)),
+       CHECK (to_account_id IS NULL OR to_account_id <> account_id)
+     );
+     INSERT INTO entries_new (id, user_id, kind, date, amount_cents, category_id, note, created_at, updated_at)
+       SELECT e.id, c.user_id, c.kind, e.date, e.amount_cents, e.category_id, e.note, e.created_at, e.updated_at
+       FROM entries e JOIN categories c ON c.id = e.category_id;
+     DROP TABLE entries;
+     ALTER TABLE entries_new RENAME TO entries;
+     CREATE INDEX entries_date ON entries(date);
+     CREATE INDEX entries_cat_date ON entries(category_id, date);
+     CREATE INDEX entries_user_date ON entries(user_id, date);
+     CREATE INDEX entries_account ON entries(account_id, date);
+     CREATE INDEX entries_to_account ON entries(to_account_id, date);
+     -- interest at most once per debt per month (automatic for loans, from the statement for cards)
+     CREATE UNIQUE INDEX entries_interest_once ON entries(account_id, substr(date, 1, 7)) WHERE kind = 'interest';
+
+     CREATE TABLE goals (
+       id           INTEGER PRIMARY KEY,
+       user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       kind         TEXT NOT NULL CHECK (kind IN ('payoff','save')),
+       account_id   INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+       name         TEXT NOT NULL DEFAULT '' CHECK (length(name) <= 40),
+       target_cents INTEGER CHECK (target_cents BETWEEN 1 AND 100000000000), -- save goals only
+       by_month     TEXT CHECK (by_month IS NULL OR by_month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+       start_cents  INTEGER NOT NULL, -- owed (payoff) or saved (save) when the goal was set
+       created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+       CHECK ((kind = 'save') = (target_cents IS NOT NULL))
+     );
+     CREATE INDEX goals_user ON goals(user_id);`,
   ];
 }
 
@@ -69,13 +170,61 @@ export function migrate(db: Db, migrations: string[] = loadMigrations()): void {
   }
 }
 
-export function openDb(path: string): Db {
+export interface OpenOptions {
+  /**
+   * Before upgrading an existing database, save a copy of it here as
+   * finance-pre-v<N>-<YYYY-MM-DD>.db (N = the version it's upgraded to), so any upgrade can be
+   * undone. The nightly backups never prune these.
+   */
+  snapshotDir?: string;
+  /** Date for the snapshot's name. Default: today (UTC). */
+  today?: string;
+}
+
+/**
+ * Copy the database before pending migrations run. Skipped for a brand-new database (nothing
+ * to lose) or when today's copy for this version already exists (an earlier start got that far).
+ * If the copy fails, nothing is migrated: the error stops the app instead.
+ */
+function snapshotBeforeMigrating(db: Db, migrations: string[], opts: OpenOptions): string | undefined {
+  const current = db.pragma('user_version', { simple: true }) as number;
+  if (!opts.snapshotDir || current === 0 || current >= migrations.length) return undefined;
+  const day = opts.today ?? new Date().toISOString().slice(0, 10);
+  const file = join(opts.snapshotDir, `finance-pre-v${migrations.length}-${day}.db`);
+  // Only a finished copy ever has the final name: it's written as .partial, then renamed.
+  if (existsSync(file)) return file;
+  const partial = `${file}.partial`;
+  const clearPartial = (): void => {
+    for (const f of [partial, `${partial}-journal`]) rmSync(f, { force: true });
+  };
+  try {
+    mkdirSync(opts.snapshotDir, { recursive: true });
+    clearPartial(); // left by a copy that was cut short
+    db.prepare('VACUUM INTO ?').run(partial); // a consistent, compact copy
+    renameSync(partial, file);
+  } catch (err) {
+    try { clearPartial(); } catch { /* the original error matters more */ }
+    const e = err as NodeJS.ErrnoException;
+    throw Object.assign(
+      new Error(
+        `Couldn't save a copy of the database to ${file} before upgrading it, so nothing was changed: ${e.message}`,
+        { cause: err },
+      ),
+      { code: e.code },
+    );
+  }
+  return file;
+}
+
+export function openDb(path: string, opts: OpenOptions = {}): Db {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
   // The user tool can run while the app is up (docker compose exec); wait instead of failing.
   db.pragma('busy_timeout = 5000');
-  migrate(db);
+  const migrations = loadMigrations();
+  if (path !== ':memory:') snapshotBeforeMigrating(db, migrations, opts);
+  migrate(db, migrations);
   db.pragma('foreign_keys = ON');
   return db;
 }

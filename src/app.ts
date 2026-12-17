@@ -14,7 +14,7 @@ import { budgetsRouter } from './routes/budgets.js';
 import { exportRouter } from './routes/export.js';
 import { moreRouter } from './routes/more.js';
 import { passwordRouter } from './routes/password.js';
-import type { RouteCtx } from './routes/ctx.js';
+import { makeRouteCtx } from './routes/ctx.js';
 
 export interface AppDeps {
   config: Config;
@@ -23,8 +23,6 @@ export interface AppDeps {
   /** Pause after a failed login. Default 300 ms; tests pass 0. */
   failDelayMs?: number;
   now?: () => number;
-  /** Folder holding views/ and public/. Default: the working directory. */
-  rootDir?: string;
 }
 
 const CSP = [
@@ -46,7 +44,8 @@ export function createApp(
 ): express.Express {
   const { config, db } = deps;
   const log = deps.log ?? ((m: string) => console.log(m));
-  const rootDir = deps.rootDir ?? process.cwd();
+  // views/, public/ and node_modules/ are found from the working directory (the app root).
+  const rootDir = process.cwd();
   const authRepo = createAuthRepo(db);
   // Each signed-in request runs inside `signedIn.run(userId, …)`. The data repo reads the
   // account from there for every query and refuses to run without one, so a route can't
@@ -93,11 +92,6 @@ export function createApp(
     });
   });
 
-  app.get('/vendor/chart.umd.min.js', (_req, res, next) => {
-    res.sendFile(join(rootDir, 'node_modules/chart.js/dist/chart.umd.min.js'), { maxAge: '1d' }, (err) => {
-      if (err) next(err);
-    });
-  });
 
   app.get('/healthz', (_req, res) => {
     res.set('Cache-Control', 'no-store').type('text/plain').send('ok');
@@ -133,7 +127,7 @@ export function createApp(
     const user = res.locals['user'] as { id: number };
     signedIn.run(user.id, next);
   });
-  const ctx: RouteCtx = { config, repo, now: deps.now ?? Date.now };
+  const ctx = makeRouteCtx(config, repo, deps.now ?? Date.now);
   app.use(overviewRouter(ctx));
   app.use(entriesRouter(ctx));
   app.use(budgetsRouter(ctx));
