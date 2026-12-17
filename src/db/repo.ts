@@ -375,6 +375,8 @@ export interface User {
   username: string;
   displayName: string;
   passwordHash: string;
+  /** Signed in with a temporary password: must choose their own before using the app. */
+  mustChangePassword: boolean;
 }
 
 interface UserRow {
@@ -382,12 +384,14 @@ interface UserRow {
   username: string;
   display_name: string;
   password_hash: string;
+  must_change_password: number;
 }
 const toUser = (r: UserRow): User => ({
   id: r.id,
   username: r.username,
   displayName: r.display_name,
   passwordHash: r.password_hash,
+  mustChangePassword: r.must_change_password === 1,
 });
 
 export type CreateUserResult =
@@ -403,12 +407,20 @@ export function createAuthRepo(db: Db) {
      * Data saved before accounts existed has no owner; the first account created takes it over.
      * Every other new account starts with the default categories.
      */
-    createUser(input: { username: string; displayName: string; passwordHash: string }): CreateUserResult {
+    createUser(input: {
+      username: string;
+      displayName: string;
+      passwordHash: string;
+      /** A temporary password: they choose their own at first sign-in. */
+      mustChangePassword?: boolean;
+    }): CreateUserResult {
       try {
         return db.transaction((): CreateUserResult => {
           const id = Number(
-            db.prepare('INSERT INTO users (username, display_name, password_hash) VALUES (?, ?, ?)')
-              .run(input.username, input.displayName, input.passwordHash).lastInsertRowid,
+            db.prepare(
+              'INSERT INTO users (username, display_name, password_hash, must_change_password) VALUES (?, ?, ?, ?)',
+            ).run(input.username, input.displayName, input.passwordHash, input.mustChangePassword ? 1 : 0)
+              .lastInsertRowid,
           );
           const adopted = db.prepare('UPDATE categories SET user_id = ? WHERE user_id IS NULL').run(id).changes;
           if (adopted === 0) seedCategoriesForUser(db, id);
@@ -421,35 +433,57 @@ export function createAuthRepo(db: Db) {
     },
 
     getUser(id: number): User | undefined {
-      const r = db.prepare('SELECT id, username, display_name, password_hash FROM users WHERE id = ?')
+      const r = db.prepare('SELECT id, username, display_name, password_hash, must_change_password FROM users WHERE id = ?')
         .get(id) as UserRow | undefined;
       return r && toUser(r);
     },
 
     getUserByUsername(username: string): User | undefined {
-      const r = db.prepare('SELECT id, username, display_name, password_hash FROM users WHERE username = ?')
+      const r = db.prepare(
+        'SELECT id, username, display_name, password_hash, must_change_password FROM users WHERE username = ?',
+      )
         .get(username) as UserRow | undefined;
       return r && toUser(r);
     },
 
-    listUsers(): Array<{ username: string; displayName: string; entries: number }> {
-      return db.prepare(
-        `SELECT u.username, u.display_name AS displayName,
+    listUsers(): Array<{ username: string; displayName: string; entries: number; mustChangePassword: boolean }> {
+      const rows = db.prepare(
+        `SELECT u.username, u.display_name AS displayName, u.must_change_password AS mustChange,
            (SELECT COUNT(*) FROM entries e JOIN categories c ON c.id = e.category_id
             WHERE c.user_id = u.id) AS entries
          FROM users u ORDER BY u.username`,
-      ).all() as Array<{ username: string; displayName: string; entries: number }>;
+      ).all() as Array<{ username: string; displayName: string; entries: number; mustChange: number }>;
+      return rows.map(({ mustChange, ...r }) => ({ ...r, mustChangePassword: mustChange === 1 }));
     },
 
     countUsers(): number {
       return (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
     },
 
-    /** New password; signs that person out everywhere. */
-    setPasswordHash(userId: number, hash: string): boolean {
+    /**
+     * New password; signs that person out everywhere. `temporary`: set on the server for
+     * someone else, so they must choose their own at the next sign-in.
+     */
+    setPasswordHash(userId: number, hash: string, opts: { temporary?: boolean } = {}): boolean {
       return db.transaction(() => {
-        const ok = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, userId).changes > 0;
+        const ok = db.prepare('UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?')
+          .run(hash, opts.temporary ? 1 : 0, userId).changes > 0;
         destroyUserSessions(userId);
+        return ok;
+      })();
+    },
+
+    /**
+     * Someone replacing their own password. Only goes through if the password is still the one
+     * they started from (an admin reset or removal in the meantime wins). Clears the temporary
+     * flag and signs them out everywhere. False: nothing changed.
+     */
+    changeOwnPassword(userId: number, oldHash: string, newHash: string): boolean {
+      return db.transaction(() => {
+        const ok = db.prepare(
+          'UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ? AND password_hash = ?',
+        ).run(newHash, userId, oldHash).changes > 0;
+        if (ok) destroyUserSessions(userId);
         return ok;
       })();
     },

@@ -2,7 +2,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { join } from 'node:path';
 import { formatCents } from './money.js';
-import { csrfProtection, requireLogin, sessionMiddleware } from './auth.js';
+import { csrfProtection, requireLogin, requireOwnPassword, sessionMiddleware } from './auth.js';
 import type { Config } from './config.js';
 import type { Db } from './db/index.js';
 import { createAuthRepo, createRepo } from './db/repo.js';
@@ -13,6 +13,7 @@ import { categoriesRouter } from './routes/categories.js';
 import { budgetsRouter } from './routes/budgets.js';
 import { exportRouter } from './routes/export.js';
 import { moreRouter } from './routes/more.js';
+import { passwordRouter } from './routes/password.js';
 import type { RouteCtx } from './routes/ctx.js';
 
 export interface AppDeps {
@@ -125,6 +126,8 @@ export function createApp(
   });
 
   app.use(requireLogin(authRepo));
+  app.use(requireOwnPassword);
+  app.use(passwordRouter({ authRepo, log, failDelayMs: deps.failDelayMs ?? 300 }));
   app.use((_req, res, next) => {
     res.locals['signedIn'] = true;
     const user = res.locals['user'] as { id: number };

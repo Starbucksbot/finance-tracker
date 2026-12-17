@@ -116,6 +116,8 @@ input, textarea, select { font: inherit; font-size: 16px; color: var(--text); }
 
 .msg { display: flex; margin: 12px 0 0; font-size: 15px; line-height: 1.4; }
 .msg-error { color: var(--danger); }
+.msg-ok { color: var(--income); }
+.msg-ok:focus { outline: 0; }
 
 .btn {
   display: flex; align-items: center; justify-content: center;
@@ -129,6 +131,7 @@ input, textarea, select { font: inherit; font-size: 16px; color: var(--text); }
 }
 .btn-primary { background: var(--accent); color: #fff; }
 .btn-secondary { background: var(--surface-2); color: var(--text); }
+.btn-link { background: transparent; color: var(--muted); font-weight: 500; margin-top: 12px; }
 
 .fineprint { margin: 22px 0 0; text-align: center; font-size: 14px; color: #7a7a7a; }
 

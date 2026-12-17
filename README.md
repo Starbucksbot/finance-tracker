@@ -157,15 +157,22 @@ Run this once per person:
 docker compose exec finance node dist/tools/users.js add
 ```
 
-It asks three things:
+It asks four things:
 
 1. **Sign-in name**: short and lowercase, like `sam`. This is what they type on the login
    page.
 2. **Name to show in the app**: like `Sam`. Press Enter to reuse the sign-in name.
 3. **Password**, twice: at least 8 characters. Nothing shows on screen while you type.
+4. **Is this a temporary password?** Press Enter for yes.
 
-It's best if each person sits down and types their own password. If you set one for them,
-you can give them a new one later (see [Accounts](#accounts)).
+For someone else's account, make up a temporary password and say yes. Give it to them in
+person or over the phone, not in a text or email. The first time they sign in, the app asks
+them to choose their own password and won't show anything else until they do. After that,
+only they know it.
+
+For your own account, type your real password and answer `n`.
+
+Anyone can change their password later in the app under **More → Change password**.
 
 Anything already in the app goes to the **first** account you create. The others start empty
 with the default categories. To see who has an account:
@@ -241,8 +248,8 @@ Run these in `/opt/finance` as `docker compose exec finance node dist/tools/user
 | Command | What it does |
 |---|---|
 | `add` | Creates a new account |
-| `list` | Lists accounts and how many entries each has |
-| `password sam` | Sets a new password for sam and signs sam out on every phone |
+| `list` | Lists accounts, how many entries each has, and who is still on a temporary password |
+| `password sam` | Sets a new password for sam and signs sam out on every phone. Say yes to "temporary" and sam picks a new one at the next sign-in |
 | `signout sam` | Signs sam out everywhere, for example after losing a phone |
 | `remove sam` | Deletes sam and **all** of sam's data (you have to type the name again to confirm) |
 
@@ -268,7 +275,7 @@ cd /opt/finance && docker compose logs --tail 50
 | `curl` prints `ok` but the Funnel address doesn't load | Run `tailscale funnel status` and check the port. Wait a few minutes if Funnel is brand new |
 | Funnel says it isn't enabled | Open the link it prints, enable Funnel, run the command again |
 | "Too many attempts. Try again later." on the login page | Too many wrong passwords. Wait 15 minutes (or up to an hour if many people got it wrong) |
-| Someone forgot their password | `docker compose exec finance node dist/tools/users.js password their-name` |
+| Someone forgot their password | `docker compose exec finance node dist/tools/users.js password their-name`, give them a temporary password, and they choose a new one when they sign in |
 
 `docker compose logs -f` follows the log live. It records logins (successful and failed,
 with the name and IP) and errors, but never passwords or what anyone typed into a form.
@@ -354,8 +361,9 @@ In `.env`, change these:
 - `DB_PATH=./data/finance.db` and `BACKUP_DIR=./data/backups`
 - `SESSION_SECRET=` followed by the output of `openssl rand -hex 32`
 
-Then create an account. The first command asks for a sign-in name, a display name and a
-password (hidden as you type):
+Then create an account. The first command asks for a sign-in name, a display name, a
+password (hidden as you type), and whether the password is temporary. Answer `n` for your own
+account, or the app will ask you to pick a new password when you sign in:
 
 ```bash
 npm run users -- add

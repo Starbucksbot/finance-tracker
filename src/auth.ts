@@ -14,6 +14,7 @@ declare module 'express-session' {
   }
 }
 
+export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 200;
 /**
  * A session made just by opening the login page (to hold its CSRF token) lives this long.
@@ -160,13 +161,34 @@ export function requireLogin(repo: AuthRepo): RequestHandler {
   return (req, res, next) => {
     const user = req.session.userId === undefined ? undefined : repo.getUser(req.session.userId);
     if (user) {
-      res.locals['user'] = { id: user.id, username: user.username, displayName: user.displayName };
+      res.locals['user'] = {
+        id: user.id,
+        username: user.username,
+        displayName: user.displayName,
+        mustChangePassword: user.mustChangePassword,
+      };
       return next();
     }
     if (req.session.userId !== undefined) delete req.session.userId; // account was removed
     sendToLogin(req, res);
   };
 }
+
+export const CHOOSE_PASSWORD_PATH = '/password';
+
+/**
+ * Someone who signed in with a temporary password can only reach the page where they choose
+ * their own (and sign out, which is mounted before this).
+ */
+export const requireOwnPassword: RequestHandler = (req, res, next) => {
+  const user = res.locals['user'] as { mustChangePassword?: boolean } | undefined;
+  if (!user?.mustChangePassword || req.path === CHOOSE_PASSWORD_PATH) return next();
+  if (req.get('HX-Request')) {
+    res.set('HX-Redirect', CHOOSE_PASSWORD_PATH).status(403).type('text/plain').send('Choose a password first');
+    return;
+  }
+  res.redirect(302, CHOOSE_PASSWORD_PATH);
+};
 
 function sendToLogin(req: Request, res: Response): void {
   if (req.get('HX-Request')) {

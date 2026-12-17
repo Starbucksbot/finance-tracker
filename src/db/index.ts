@@ -42,6 +42,9 @@ function loadMigrations(): string[] {
      ALTER TABLE categories_new RENAME TO categories;
      CREATE INDEX categories_user ON categories(user_id, kind);
      DELETE FROM sessions;`,
+    // 4: a temporary password set on the server must be replaced by its owner at first sign-in.
+    `ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0
+       CHECK (must_change_password IN (0, 1));`,
   ];
 }
 

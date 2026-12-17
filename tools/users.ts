@@ -4,17 +4,24 @@
 //   add                 create an account (asks for name, display name, password)
 //   list                show accounts
 //   password <name>     set a new password (signs that person out everywhere)
+//
+// add and password ask whether the password is temporary. A temporary one works for one
+// sign-in: the app then makes that person choose their own before showing anything else.
 //   signout <name>      sign that person out everywhere
 //   remove <name>       delete the account and ALL its data (asks you to type the name again)
 //
 // Passwords are typed into a hidden prompt and stored only as bcrypt hashes.
 import 'dotenv/config';
 import { createInterface } from 'node:readline/promises';
-import { hashPassword, MAX_PASSWORD_LENGTH, normalizeUsername, USERNAME_RE } from '../src/auth.js';
+import {
+  hashPassword,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  normalizeUsername,
+  USERNAME_RE,
+} from '../src/auth.js';
 import { openDb } from '../src/db/index.js';
 import { createAuthRepo } from '../src/db/repo.js';
-
-const MIN_PASSWORD_LENGTH = 8;
 
 function fail(msg: string): never {
   console.error(msg);
@@ -66,6 +73,12 @@ async function ask(question: string): Promise<string> {
   }
 }
 
+/** Yes unless they answer no. */
+async function askTemporary(): Promise<boolean> {
+  const a = (await ask('Is this a temporary password they must change when they first sign in? [Y/n]: ')).toLowerCase();
+  return !(a === 'n' || a === 'no');
+}
+
 async function newPasswordHash(): Promise<string> {
   let first: string;
   try {
@@ -102,25 +115,33 @@ try {
       const displayName = (await ask(`Name to show in the app [${username}]: `)) || username;
       if (displayName.length > 40) fail('Keep the display name under 40 characters.');
       const passwordHash = await newPasswordHash();
-      const r = repo.createUser({ username, displayName, passwordHash });
+      const mustChangePassword = await askTemporary();
+      const r = repo.createUser({ username, displayName, passwordHash, mustChangePassword });
       if (!r.ok) fail(`"${username}" already exists.`);
       console.log(
         r.adoptedExisting
           ? `Created "${username}". The data that was already in the app now belongs to this account.`
           : `Created "${username}" with the starter categories.`,
       );
+      if (mustChangePassword) console.log('They will choose their own password the first time they sign in.');
       break;
     }
     case 'list': {
       const users = repo.listUsers();
       if (users.length === 0) console.log('No accounts yet. Add one with: users add');
-      for (const u of users) console.log(`${u.username.padEnd(20)} ${u.displayName.padEnd(24)} ${u.entries} entries`);
+      for (const u of users) {
+        const note = u.mustChangePassword ? '  (still on a temporary password)' : '';
+        console.log(`${u.username.padEnd(20)} ${u.displayName.padEnd(24)} ${u.entries} entries${note}`);
+      }
       break;
     }
     case 'password': {
       const user = userOrFail(arg);
-      repo.setPasswordHash(user.id, await newPasswordHash());
+      const hash = await newPasswordHash();
+      const temporary = await askTemporary();
+      repo.setPasswordHash(user.id, hash, { temporary });
       console.log(`New password set for "${user.username}". They're signed out everywhere.`);
+      if (temporary) console.log('They will choose their own password the next time they sign in.');
       break;
     }
     case 'signout': {

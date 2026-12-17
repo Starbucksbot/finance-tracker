@@ -51,7 +51,7 @@ describe('runBackup', () => {
     const copy = new Database(path!, { readonly: true });
     expect(copy.pragma('integrity_check', { simple: true })).toBe('ok');
     expect(copy.prepare('SELECT note FROM entries').all()).toEqual([{ note: 'kept' }]);
-    expect(copy.pragma('user_version', { simple: true })).toBe(3);
+    expect(copy.pragma('user_version', { simple: true })).toBe(4);
     copy.close();
   });
 

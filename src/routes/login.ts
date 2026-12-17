@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import type { AuthRepo } from '../db/repo.js';
 import {
+  CHOOSE_PASSWORD_PATH,
   loginLimiters,
   newCsrfToken,
   normalizeUsername,
@@ -60,7 +61,7 @@ export function loginRouter({ authRepo, log, failDelayMs }: Deps): Router {
           req.session.save((saveErr) => {
             if (saveErr) return next(saveErr);
             log(`login ok user=${user.username} ip=${req.ip}`);
-            res.redirect(302, '/');
+            res.redirect(302, user.mustChangePassword ? CHOOSE_PASSWORD_PATH : '/');
           });
         });
       } catch (err) {
