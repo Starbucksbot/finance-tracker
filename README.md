@@ -1,83 +1,94 @@
 # Money
 
-A small finance tracker for our household. Each of us logs income and spending, sets monthly
-budgets and checks where the money went. Everyone has their own account and sees only their
-own numbers. It's built for phones (add it to your home screen), uses a dark theme and counts
-in US dollars.
+A budget tracker for our house. We each log what we earn and spend, set a monthly limit per
+spending category, and look back at where it all went. We each have our own login, and nobody can see
+anyone else's money.
 
-It runs on a computer at home and stays private: one Docker container and one database file.
-Tailscale Funnel gives it a single web address you can open from anywhere, without opening
-ports on your router. Nothing goes to a cloud service.
+It's built for phones. You open it in the browser and add it to your home screen. Dark theme
+only. Amounts show in US dollars unless you switch yours to Canadian dollars or euros in
+Settings.
 
-## What's in it
+It runs on a computer at home as one Docker container with one SQLite file, and none of it
+touches a cloud service. Tailscale Funnel gives it an HTTPS address you can reach from
+anywhere, and you don't have to open any ports on the router.
 
-| Screen | What it does |
+## Screens
+
+| Screen | What's on it |
 |---|---|
-| Overview | Pick a month to see income, spending and what's left over, where the money went by category, and the last 12 months as bars you can tap |
-| Entries | Add, edit and delete entries (it asks before deleting). Switching between Expense and Income shows the matching categories |
-| Budgets | Set a monthly limit per spending category and watch the bar fill up: green under 80 %, amber up to 100 %, red when you're over. "Copy last month" carries the limits forward |
-| Categories | Add, rename, recolor or hide categories. Hiding keeps past entries |
-| Export | Pick a range of months and download a CSV |
+| Overview | For the month you pick: income, spending, what's left over, a breakdown by category, and the last 12 months as bars you can tap |
+| Entries | Add, edit or delete entries (it asks first before deleting). The category list follows whether you picked Expense or Income |
+| Budgets | A monthly limit for each spending category, with a bar that goes green under 80 %, amber up to 100 % and red past it. "Copy last month" brings the old limits forward |
+| Categories | Add, rename, recolor or hide them. Hiding one doesn't touch its old entries |
+| Export | A CSV for whatever range of months you choose |
+| Settings | Your currency (USD, CAD or EUR) and time zone |
 
-## Setting it up
+## Setup
 
-This takes about 30 minutes the first time. You type every command below into a terminal on
-the home server, unless a step says otherwise.
+Give it about half an hour the first time. Everything below runs in a terminal on the
+server unless I say otherwise.
 
-### How it fits together
+### The pieces
 
 ```
 your phone ──HTTPS──▶ Tailscale Funnel ──▶ home server (127.0.0.1:5070) ──▶ the app in Docker
 ```
 
-Tailscale Funnel gives the server a public `https://…ts.net` address and handles the HTTPS
-certificate. The app itself only listens on the server's own loopback address, so the Funnel
-address is the only way in from outside.
+Funnel gets the server a public `https://…ts.net` address and takes care of the
+certificate. The app only listens on 127.0.0.1, so from outside, that Funnel address is the
+one way in.
 
-### What you need
+### Before you start
 
-- **A computer that stays on**, running Linux (Ubuntu, Debian, Raspberry Pi OS and so on). We
-  call it "the server" below. Any machine with 1 GB of free memory is plenty.
-- **A way to type commands on it**, either sitting at it or over SSH from your laptop
-  (`ssh you@server-name`).
-- **A free Tailscale account** from [tailscale.com](https://tailscale.com). Signing in with
-  Google, Microsoft or GitHub is fine.
-- **This project's folder** on your laptop, or on GitHub.
+- A Linux box that stays switched on: Ubuntu, Debian, Raspberry Pi OS, whatever you've got.
+  I'll call it the server. Anything with 1 GB of free memory has room to spare.
+- A way to type commands on it, at the keyboard or over `ssh you@server-name`.
+- A free [tailscale.com](https://tailscale.com) account (a Google, Microsoft or GitHub login
+  works).
+- Git on the server, to download the code. On Ubuntu, Debian or Raspberry Pi OS that's
+  `sudo apt-get install -y git`.
 
-Keep the session secret and everyone's passwords out of chat apps and email. You never need
-to send them to anyone.
+You'll create a session secret and a few passwords as you go. Keep them out of chat apps and
+email.
 
-### Step 1: Install Docker on the server
+### 1. Docker
 
-Skip this if `docker compose version` already prints a version number.
+Already have it? If `docker compose version` prints a version, skip ahead.
 
 ```bash
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker $USER
 ```
 
-Log out and back in (or close and reopen SSH) so the second line takes effect. Check it:
+Log out and back in (or reconnect your SSH session) before the second line counts, then
+check:
 
 ```bash
 docker compose version
 ```
 
-### Step 2: Install Tailscale on the server
+### 2. Tailscale
 
-Skip this if `tailscale status` already lists the server.
+Skip this one if `tailscale status` already shows the server.
 
 ```bash
 curl -fsSL https://tailscale.com/install.sh | sh
 sudo tailscale up
 ```
 
-`tailscale up` prints a link. Open it in a browser, sign in to your Tailscale account and
-approve the machine. Your phones don't need Tailscale; Funnel addresses work for anyone with
-the link.
+Open the link `tailscale up` prints, sign in and approve the machine. The phones don't need
+Tailscale; anyone with a Funnel address can open it.
 
-### Step 3: Copy the project to the server
+### 3. Get the code
 
-From your laptop (change `you@server-name` to however you SSH into the server):
+```bash
+sudo git clone https://github.com/Starbucksbot/finance-tracker.git /opt/finance
+sudo chown -R $USER: /opt/finance
+cd /opt/finance
+```
+
+You can also copy it over from a laptop with rsync. Put your own SSH login in place of
+`you@server-name`:
 
 ```bash
 rsync -av --exclude node_modules --exclude data --exclude .env --exclude dist \
@@ -90,170 +101,165 @@ Then on the server:
 sudo mkdir -p /opt/finance && sudo rsync -a /tmp/finance/ /opt/finance/ && sudo chown -R $USER: /opt/finance
 ```
 
-If the project is on GitHub instead, you can clone it straight into `/opt/finance` on the
-server and skip the rsync.
+### 4. Data folder
 
-### Step 4: Make the data folder
-
-The app runs as user id 1000 inside the container, so that user has to own the folder where
-the database lives:
+Inside the container the app runs as user 1000, which has to own the database folder:
 
 ```bash
 mkdir -p /opt/finance/data/backups && sudo chown -R 1000:1000 /opt/finance/data
 ```
 
-### Step 5: Fill in the settings
+### 5. Settings
 
-Make the settings file from the example and lock it so only you can read it:
+Copy the example file and make it readable by you alone:
 
 ```bash
 cd /opt/finance && cp .env.example .env && chmod 600 .env
 ```
 
-Make a random secret for signing cookies:
+Generate a secret for signing cookies:
 
 ```bash
 openssl rand -hex 32
 ```
 
-Open the settings file:
+and open the file:
 
 ```bash
 nano .env
 ```
 
-Change these three lines and leave the rest alone:
+Change these three and nothing else:
 
-| Line | What to put |
+| Line | Put |
 |---|---|
-| `SESSION_SECRET=` | The 64-character secret you just generated, right after the `=` |
-| `TZ=` | Your time zone, like `America/Chicago` or `America/Los_Angeles`. It decides when a month starts and what "today" is. It's only the starting value: each person can pick their own under **More → Settings** |
-| `CURRENCY=` | Leave `USD` unless you count in something else. Also just the starting value: each person can switch to USD, CAD or EUR under **More → Settings** |
+| `SESSION_SECRET=` | The 64 characters you just generated, right after the `=` |
+| `TZ=` | Your zone, e.g. `America/Chicago` or `America/Los_Angeles`. It sets what counts as "today" and when a month starts. People can set their own later in Settings |
+| `CURRENCY=` | `USD`, unless you use something else. People can pick USD, CAD or EUR for themselves in Settings too |
 
-Save with Ctrl+O, then Enter, and exit with Ctrl+X. Leave `NODE_ENV=production`; it turns
-on the secure cookie settings that HTTPS needs.
+Ctrl+O, Enter to save, Ctrl+X to quit. Leave `NODE_ENV=production` alone; it turns on the
+secure cookie settings HTTPS needs.
 
-### Step 6: Start the app
+### 6. Start it
 
 ```bash
 docker compose up -d --build
 ```
 
-The first build takes a few minutes. Then check it:
+The first build takes a few minutes. Then:
 
 ```bash
 docker compose ps
 curl -s http://127.0.0.1:5070/healthz
 ```
 
-Within about 30 seconds `docker compose ps` should say `healthy`, and the second command
-should print `ok`. If not, see [When something goes wrong](#when-something-goes-wrong).
+You want `healthy` from the first one within about 30 seconds and `ok` from the second. Not
+getting that? Go to [When something goes wrong](#when-something-goes-wrong).
 
-### Step 7: Create an account for each person
+### 7. Accounts
 
-Run this once per person:
+Run this once for each person:
 
 ```bash
 docker compose exec finance node dist/tools/users.js add
 ```
 
-It asks four things:
+It asks for:
 
-1. **Sign-in name**: short and lowercase, like `sam`. This is what they type on the login
-   page.
-2. **Name to show in the app**: like `Sam`. Press Enter to reuse the sign-in name.
-3. **Password**, twice: at least 8 characters. Nothing shows on screen while you type.
-4. **Is this a temporary password?** Press Enter for yes.
+1. A sign-in name, short and lowercase (`sam`). That's what goes on the login page.
+2. A display name (`Sam`). Enter just reuses the sign-in name.
+3. A password, twice, 8 characters minimum. Nothing shows while you type.
+4. Whether it's temporary. Enter means yes.
 
-For someone else's account, make up a temporary password and say yes. Give it to them in
-person or over the phone, not in a text or email. The first time they sign in, the app asks
-them to choose their own password and won't show anything else until they do. After that,
-only they know it.
+For your own account, use your real password and say `n`.
 
-For your own account, type your real password and answer `n`.
+For everyone else, make one up, say yes, and tell them what it is in person or on the phone,
+not in a text or email. The first time they sign in, the app won't show them anything until
+they've picked their own, and after that you won't know it.
 
-Anyone can change their password later in the app under **More → Change password**, and their currency (USD, CAD or EUR) and time zone under **More → Settings**. Changing the currency only changes the symbol; amounts aren't converted.
-
-Anything already in the app goes to the **first** account you create. The others start empty
-with the default categories. To see who has an account:
+If there's data from before accounts existed, it goes to the **first** account you make.
+Everyone after that starts empty with the default categories. To check who's set up:
 
 ```bash
 docker compose exec finance node dist/tools/users.js list
 ```
 
-### Step 8: Put it on the internet with Funnel
+### 8. Funnel
 
-Funnel only works on three public ports: **443, 8443 and 10000**. See which ones are already
-taken on this server:
+Funnel only works on public ports 443, 8443 and 10000. See what's already taken on this
+machine:
 
 ```bash
 tailscale funnel status
 ```
 
-Pick a free one. These steps use 8443. Then publish the app:
+Pick one that's free. I use 8443 here and in the rest of this guide, so swap in yours if
+it's different:
 
 ```bash
 sudo tailscale funnel --bg --https=8443 http://127.0.0.1:5070
 ```
 
-The first time, Tailscale may say Funnel isn't enabled and print a link. Open the link, click
-to enable it (this also turns on HTTPS certificates for your account), then run the same
+On the first run Tailscale might say Funnel isn't enabled and give you a link. Open it, turn
+Funnel on (HTTPS certificates for your account get switched on at the same time) and run the
 command again.
 
-### Step 9: Get the address and test it
+### 9. Test the address
 
 ```bash
 tailscale funnel status
 ```
 
-It shows the address, something like `https://server-name.tail1234.ts.net:8443`. Turn off
-Wi-Fi on your phone so you're testing from outside the house, and open it. You should see the
-login page with a padlock in the address bar. A brand-new Funnel address can take a few
+You'll get something like `https://server-name.tail1234.ts.net:8443`. Switch Wi-Fi off on
+your phone, so you're testing from outside the house, and open it. The login page should come
+up with a padlock in the address bar. A brand-new Funnel address sometimes needs a few
 minutes before it works everywhere.
 
-### Step 10: Add it to everyone's phone
+### 10. Phones
 
-Send each person the address and their sign-in name, in person or in a private message. On
-each phone:
+Send each person the address and their sign-in name, either in person or in a private
+message. On the phone, open the address in Safari (iPhone) or Chrome (Android) and sign in.
+iPhone: Share, then Add to Home Screen. Android: the ⋮ menu, then Add to Home screen.
 
-1. Open the address in Safari (iPhone) or Chrome (Android) and sign in.
-2. iPhone: tap Share, then **Add to Home Screen**. Android: tap the ⋮ menu, then **Add to
-   Home screen**.
+Everybody uses the same address. Whose money shows up depends on who signs in.
 
-Everyone uses the same address. The name you sign in with decides whose money you see.
+Under More there's Settings (currency and time zone) and Change password. Changing currency
+just swaps the symbol, so a $40 entry turns into €40. Nothing gets converted.
 
 ## Day to day
 
-**Updating:** copy the new code over (step 3), then:
+Updating:
 
 ```bash
-cd /opt/finance && docker compose up -d --build
+cd /opt/finance && git pull && docker compose up -d --build
 ```
 
-Your data and `.env` stay as they are.
+Your data and `.env` stay as they are. If you used rsync rather than git, redo the rsync from
+step 3 in place of `git pull`.
 
-**Taking it off the internet** while it keeps running at home:
+Taking it off the internet but leaving it running at home:
 
 ```bash
 sudo tailscale funnel --https=8443 off
 ```
 
-To stop it completely, run `docker compose down` in `/opt/finance`. It starts again by
-itself when the server reboots, unless you stopped it this way.
+`docker compose down` in `/opt/finance` shuts it off completely. If you don't do that, it
+starts again by itself after the server reboots.
 
 ### Accounts
 
-Run these in `/opt/finance` as `docker compose exec finance node dist/tools/users.js …`:
+Each of these goes after `docker compose exec finance node dist/tools/users.js`, run from
+`/opt/finance`:
 
-| Command | What it does |
+| Command | Does |
 |---|---|
-| `add` | Creates a new account |
-| `list` | Lists accounts, how many entries each has, and who is still on a temporary password |
-| `password sam` | Sets a new password for sam and signs sam out on every phone. Say yes to "temporary" and sam picks a new one at the next sign-in |
-| `signout sam` | Signs sam out everywhere, for example after losing a phone |
-| `remove sam` | Deletes sam and **all** of sam's data (you have to type the name again to confirm) |
+| `add` | Makes a new account |
+| `list` | Shows the accounts, how many entries each one has, and who's still on a temporary password |
+| `password sam` | New password for sam, and sam gets signed out on every phone. Say yes to "temporary" and sam picks a fresh one at the next sign-in |
+| `signout sam` | Signs sam out everywhere (lost phone, say) |
+| `remove sam` | Deletes sam and **all** of sam's data. You type the name a second time to confirm |
 
-To sign everyone out at once:
+Signing everyone out at once:
 
 ```bash
 docker compose exec finance node dist/tools/clear-sessions.js
@@ -261,40 +267,40 @@ docker compose exec finance node dist/tools/clear-sessions.js
 
 ### When something goes wrong
 
-Start with the log, which usually names the problem in one line:
+Check the log first. Usually one line in it tells you what happened:
 
 ```bash
 cd /opt/finance && docker compose logs --tail 50
 ```
 
-| What you see | What to do |
+| You see | Try |
 |---|---|
 | "Cannot open the database" or "permission denied" | `sudo chown -R 1000:1000 /opt/finance/data`, then `docker compose up -d` |
-| A setting is missing or invalid, like `SESSION_SECRET` | Fix that line in `.env` (step 5), then `docker compose up -d` |
-| "permission denied" when running `docker` | Log out and back in after step 1, or put `sudo` in front |
-| `curl` prints `ok` but the Funnel address doesn't load | Run `tailscale funnel status` and check the port. Wait a few minutes if Funnel is brand new |
-| Funnel says it isn't enabled | Open the link it prints, enable Funnel, run the command again |
-| "Too many attempts. Try again later." on the login page | Too many wrong passwords. Wait 15 minutes (or up to an hour if many people got it wrong) |
-| Someone forgot their password | `docker compose exec finance node dist/tools/users.js password their-name`, give them a temporary password, and they choose a new one when they sign in |
+| A setting missing or invalid, like `SESSION_SECRET` | Fix that line in `.env` (step 5), then `docker compose up -d` |
+| "port is already allocated" on start | 5070 is in use. `docker ps` shows by what. A container called `finance` means the app is already up. Anything else: change the first `5070` in `docker-compose.yml` to a free port (leave the `127.0.0.1:` in front), and use the new port in the `curl` and Funnel commands. From then on, update with `git stash && git pull && git stash pop` instead of plain `git pull` |
+| "permission denied" running `docker` | Log out and back in after step 1 (docker group membership only applies to new logins), or put `sudo` in front |
+| `curl` says `ok` but the Funnel address won't load | Run `tailscale funnel status` and check the port. A new Funnel can take a few minutes |
+| Funnel isn't enabled | Open the link it prints, turn Funnel on, run the command again |
+| "Too many attempts. Try again later." on the login page | Too many wrong passwords. Wait 15 minutes, or up to an hour if lots of people got it wrong |
+| Someone forgot their password | `docker compose exec finance node dist/tools/users.js password their-name` with a temporary password. They choose a new one when they sign in |
 
-`docker compose logs -f` follows the log live. It records logins (successful and failed,
-with the name and IP) and errors, but never passwords or what anyone typed into a form.
+`docker compose logs -f` watches the log live. It has logins in it (successful and failed, with
+the name and IP) plus errors. It never has passwords or anything typed into a form.
 
 ## Backups
 
-Every night at `BACKUP_HOUR_UTC` (03:00 UTC unless you change it) the app saves a copy of
-the database to `data/backups/finance-YYYY-MM-DD.db`. It uses SQLite's online backup, so the
-copy is consistent even while people are using the app. It keeps the newest `BACKUP_KEEP`
-copies (30 by default), and also makes one at startup if today's is missing. If a backup
-fails, it's logged and the app carries on.
+Every night at `BACKUP_HOUR_UTC` (3am UTC unless you change it) the app copies the database
+to `data/backups/finance-YYYY-MM-DD.db`. It uses SQLite's online backup, so the copy comes out
+consistent even if someone's using the app right then. It holds on to the newest
+`BACKUP_KEEP` (30 by default). On startup it makes one if today's is missing. A failed backup
+gets logged; the app keeps running.
 
-Updates that change how the database is stored also save a copy first, as
-`data/backups/finance-pre-v<N>-YYYY-MM-DD.db`. These are never deleted automatically, so an
-update can always be undone: restore that file the same way as below, and go back to the
-previous version of the code. If the copy can't be saved, the app doesn't start and the log
-says why; nothing is changed.
+Updates that change how the database is stored also save a copy beforehand, named
+`data/backups/finance-pre-v<N>-YYYY-MM-DD.db`. Nothing deletes those automatically. To undo an
+update, restore that file the way shown below and go back to the old version of the code. If
+the app can't write that copy, it won't start, the log says why, and nothing is changed.
 
-To restore one:
+Restoring:
 
 ```bash
 cd /opt/finance
@@ -308,67 +314,65 @@ docker compose up -d
 
 Once the restored data looks right, delete `data/finance.db.before-restore`.
 
-The backups live on the same disk as the database, so a dead disk takes both. Copy
-`data/backups` to another disk or computer now and then.
+The backups live on the same disk as the database, so one dead disk takes both. Copy
+`data/backups` somewhere else (another disk, another computer) now and then.
 
 ## Security
 
-The login page is on the public internet, so:
+Anyone on the internet can reach the login page.
 
-- Passwords are stored only as bcrypt hashes, one per account. Failed logins are limited to
-  5 per IP every 15 minutes and 20 per hour across everyone, with a short pause after each
-  one. A wrong name gets the same reply, in the same time, as a wrong password, so the page
-  doesn't give away which names exist.
-- Every database query is limited to the signed-in account and won't run without one. The
-  tests try to read, edit and delete other people's entries and check that it fails.
-- The session cookie is `HttpOnly`, `SameSite=Strict` and `Secure` in production. It lasts 30
-  days and is stored in the database, so restarting the app doesn't sign anyone out.
-- Every form and htmx request carries a CSRF token. The Content-Security-Policy is strict: no
-  inline scripts or styles, and htmx is served by the app itself rather than a CDN.
-- `trust proxy` is set to exactly one hop. **That's only safe while the port is published on
-  `127.0.0.1` alone**, as it is in `docker-compose.yml`. Don't change it to `0.0.0.0`.
-- The CSV export puts a `'` in front of any cell starting with `=`, `+`, `-`, `@`, tab or CR,
-  so a spreadsheet won't run it as a formula.
-- The container runs as a non-root user on a read-only filesystem, with no Linux capabilities
-  and `no-new-privileges`. Only `data/` and `/tmp` are writable.
-- Bots that only load the login page get a session that expires after 2 hours, so they can't
-  fill up the database. `robots.txt` and `X-Robots-Tag` keep the site out of search engines.
+- Passwords are only stored as bcrypt hashes, one per account.
+- Failed logins: 5 per IP per 15 minutes, 20 an hour across everyone, plus a short pause after
+  each miss. A made-up name gets the same reply as a wrong password and takes the same time,
+  so you can't use the page to find out who has an account.
+- Every database query is tied to whoever's signed in and won't run if nobody is. The tests try
+  to read, edit and delete other people's entries and only pass if that fails.
+- The session cookie is `HttpOnly` and `SameSite=Strict`, plus `Secure` in production. It
+  lasts 30 days and is kept in the database, which is why a restart doesn't sign anybody out.
+- Each form and htmx request carries a CSRF token. The Content-Security-Policy blocks inline
+  scripts and styles, and the app serves htmx itself instead of pulling it from a CDN.
+- `trust proxy` is exactly one hop. **That's only safe while the port is published on
+  `127.0.0.1` alone**, like it is in `docker-compose.yml`. Don't change it to `0.0.0.0`.
+- In the CSV, any cell starting with `=`, `+`, `-`, `@`, tab or CR gets a `'` in front so a
+  spreadsheet won't treat it as a formula.
+- The container runs as a non-root user on a read-only filesystem with no Linux capabilities
+  and `no-new-privileges`. It can only write to `data/` and `/tmp`.
+- Sessions from bots that only load the login page expire after 2 hours, so they can't fill
+  the database. `robots.txt` and `X-Robots-Tag` keep search engines away.
 
 ## Configuration
 
-Settings live in `.env`; [.env.example](.env.example) lists them. If one is missing or
-invalid, the app won't start and tells you which.
+Everything's in `.env`; [.env.example](.env.example) has the full list. A missing or invalid
+value stops the app from starting, and the log says which one.
 
 | Variable | Meaning |
 |---|---|
 | `PORT` | Port inside the container (default 5070) |
-| `DB_PATH`, `BACKUP_DIR` | Where the database and backups are stored |
-| `BACKUP_KEEP`, `BACKUP_HOUR_UTC` | How many backups to keep, and the hour to make one |
-| `SESSION_SECRET` | At least 32 characters |
-| `SESSION_TTL_DAYS` | How long you stay signed in |
-| `CURRENCY` | Three-letter currency code, default `USD`. Each person can override it in Settings |
-| `TZ` | Time zone for "today" and month boundaries. Each person can override it in Settings |
+| `DB_PATH`, `BACKUP_DIR` | Where the database and backups go |
+| `BACKUP_KEEP`, `BACKUP_HOUR_UTC` | How many backups to keep, and what hour to make them |
+| `SESSION_SECRET` | 32 characters at least |
+| `SESSION_TTL_DAYS` | How long a sign-in lasts |
+| `CURRENCY` | Three-letter currency code, `USD` by default. People can override it in Settings |
+| `TZ` | Time zone for "today" and where months begin. People can override it in Settings |
 
-Amounts are stored as whole cents.
+Amounts are kept as whole cents.
 
 ## Working on the code
 
-Built with Node.js 22 (22.9 or newer), TypeScript, Express 4, EJS, htmx and better-sqlite3.
+Needs Node.js 22.9 or later. It's TypeScript, Express 4, EJS, htmx and better-sqlite3.
 
 ```bash
 npm install
 cp .env.example .env
 ```
 
-In `.env`, change these:
+In `.env`, set `NODE_ENV=development`, `DB_PATH=./data/finance.db` and
+`BACKUP_DIR=./data/backups`, and paste the output of `openssl rand -hex 32` after
+`SESSION_SECRET=`.
 
-- `NODE_ENV=development`
-- `DB_PATH=./data/finance.db` and `BACKUP_DIR=./data/backups`
-- `SESSION_SECRET=` followed by the output of `openssl rand -hex 32`
-
-Then create an account. The first command asks for a sign-in name, a display name, a
-password (hidden as you type), and whether the password is temporary. Answer `n` for your own
-account, or the app will ask you to pick a new password when you sign in:
+`npm run users -- add` makes an account. It asks for a sign-in name, display name, password
+(hidden) and whether the password is temporary. Say `n` for your own, otherwise you'll be
+asked for a new password as soon as you sign in.
 
 ```bash
 npm run users -- add
@@ -379,25 +383,23 @@ npm run lint
 npm run build        # compiles to dist/
 ```
 
-### Checking everything before deploying
+### Before deploying
 
 ```bash
 npm run verify
 ```
 
-This runs the typecheck, lint, tests, `npm audit` and the build. Then it builds the Docker
-image, starts a container and checks it from the outside: health, security headers, cookie
-flags, CSRF, signing in, every page, adding an entry, the CSV formula guard, that the
-container is read-only and not running as root, the startup backup, the account tools and
-a clean shutdown. It also makes two test accounts and confirms neither can see the other's
-data.
+That runs typecheck, lint, the tests, `npm audit` and the build. After that it builds the
+Docker image, starts a container and pokes at it from outside: health, security headers,
+cookie flags, CSRF, signing in, every page, adding an entry, the CSV formula guard, that it's
+read-only and not root, the startup backup, the account tools and a clean shutdown. It also
+makes two test accounts and checks neither can see the other's data.
 
-Docker has to be running. The check uses a throwaway password and data folder on port 5071,
-so it leaves `.env`, `data/` and any running container alone. If everything works, the last
-line says "All checks passed." To skip the container part, run
-`npm run verify -- --no-docker`.
+Docker needs to be running. It uses a throwaway password and data folder on port 5071, so your
+`.env`, `data/` and any running container aren't touched. If it all works, the last line says
+"All checks passed." `npm run verify -- --no-docker` skips the container part.
 
-### Project layout
+### Layout
 
 ```
 src/        app.ts, auth.ts, backup.ts, csv.ts, money.ts, months.ts, db/, routes/
@@ -407,10 +409,9 @@ tools/      users.ts (accounts), clear-sessions.ts
 tests/      Vitest + supertest
 ```
 
-All the SQL is in `src/db/repo.ts`, and all the browser code is in `public/app.js`; pages
-have no inline scripts. The bars on Overview and Budgets are plain `<progress>` elements.
+All the SQL is in `src/db/repo.ts` and all the browser code is in `public/app.js`. No page
+has inline scripts. The bars on Overview and Budgets are plain `<progress>` elements.
 
 ## License
 
-[MIT](LICENSE). You can use, change and share this code freely. It comes with no warranty:
-you run it at your own risk.
+[MIT](LICENSE). Use it, change it, share it. No warranty; you run it at your own risk.
