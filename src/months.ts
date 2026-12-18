@@ -48,6 +48,29 @@ export const monthStart = (m: Month): string => `${m}-01`;
 /** Exclusive upper bound for `date < ?` queries. */
 export const monthEnd = (m: Month): string => `${nextMonth(m)}-01`;
 
+/** Every IANA time zone this runtime knows, for the Settings picker. */
+export const TIME_ZONES: readonly string[] = Intl.supportedValuesOf('timeZone');
+
+/** True if `tz` is a time zone the runtime accepts (aliases like "US/Eastern" included). */
+export function isTimeZone(tz: string): boolean {
+  if (tz.length === 0 || tz.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** "New York · Eastern Time" — a zone name people recognise. */
+export function timeZoneLabel(tz: string): string {
+  const city = (tz.split('/').pop() ?? tz).replace(/_/g, ' ');
+  const name = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'longGeneric' })
+    .formatToParts(new Date(0))
+    .find((p) => p.type === 'timeZoneName')?.value;
+  return name && name !== city ? `${city} · ${name}` : city;
+}
+
 /** Today's date in the given IANA zone. `now` is injectable for tests. */
 export function todayIn(tz: string, now: Date = new Date()): string {
   const parts = new Intl.DateTimeFormat('en-US', {

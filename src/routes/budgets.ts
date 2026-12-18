@@ -1,7 +1,7 @@
 import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { budgetStatus, type BudgetRow, type BudgetStatus } from '../db/repo.js';
-import { centsToInput, formatCents, parseAmount } from '../money.js';
+import { centsToInput, parseAmount } from '../money.js';
 import { isMonth, monthLabel, monthName, nextMonth, prevMonth, type Month } from '../months.js';
 import { isHtmx, notFound, renderError, type RouteCtx } from './ctx.js';
 
@@ -28,9 +28,9 @@ export interface RowVM extends BudgetRow {
 }
 
 export function budgetsRouter(ctx: RouteCtx): Router {
-  const { repo, config } = ctx;
+  const { repo } = ctx;
   const router = Router();
-  const money = (c: number): string => formatCents(c, config.CURRENCY);
+  const money = ctx.money;
   const monthFrom = ctx.monthOr;
 
   function present(r: BudgetRow): RowVM {

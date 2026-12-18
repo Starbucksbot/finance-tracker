@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { openDb, type Db } from '../src/db/index.js';
+import { loadMigrations, openDb, type Db } from '../src/db/index.js';
 import { budgetStatus, createRepo, type Repo } from '../src/db/repo.js';
 import { addUser } from './helpers.js';
 
@@ -18,7 +18,7 @@ describe('db setup', () => {
   it('seeds categories once and sets user_version', () => {
     expect(repo.listCategories()).toHaveLength(10);
     expect(repo.listCategories({ kind: 'income' }).map((c) => c.name)).toEqual(['Other income', 'Salary']);
-    expect(db.pragma('user_version', { simple: true })).toBe(5);
+    expect(db.pragma('user_version', { simple: true })).toBe(loadMigrations().length);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
   });
 });

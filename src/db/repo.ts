@@ -932,6 +932,9 @@ export interface User {
   passwordHash: string;
   /** Signed in with a temporary password: must choose their own before using the app. */
   mustChangePassword: boolean;
+  /** Their own currency and time zone; null = the server's default. */
+  currency: string | null;
+  timeZone: string | null;
 }
 
 interface UserRow {
@@ -940,6 +943,8 @@ interface UserRow {
   display_name: string;
   password_hash: string;
   must_change_password: number;
+  currency: string | null;
+  time_zone: string | null;
 }
 const toUser = (r: UserRow): User => ({
   id: r.id,
@@ -947,6 +952,8 @@ const toUser = (r: UserRow): User => ({
   displayName: r.display_name,
   passwordHash: r.password_hash,
   mustChangePassword: r.must_change_password === 1,
+  currency: r.currency,
+  timeZone: r.time_zone,
 });
 
 export type CreateUserResult =
@@ -989,16 +996,16 @@ export function createAuthRepo(db: Db) {
     },
 
     getUser(id: number): User | undefined {
-      const r = db.prepare('SELECT id, username, display_name, password_hash, must_change_password FROM users WHERE id = ?')
-        .get(id) as UserRow | undefined;
+      const r = db.prepare(
+        'SELECT id, username, display_name, password_hash, must_change_password, currency, time_zone FROM users WHERE id = ?',
+      ).get(id) as UserRow | undefined;
       return r && toUser(r);
     },
 
     getUserByUsername(username: string): User | undefined {
       const r = db.prepare(
-        'SELECT id, username, display_name, password_hash, must_change_password FROM users WHERE username = ?',
-      )
-        .get(username) as UserRow | undefined;
+        'SELECT id, username, display_name, password_hash, must_change_password, currency, time_zone FROM users WHERE username = ?',
+      ).get(username) as UserRow | undefined;
       return r && toUser(r);
     },
 
@@ -1019,6 +1026,12 @@ export function createAuthRepo(db: Db) {
      * New password; signs that person out everywhere. `temporary`: set on the server for
      * someone else, so they must choose their own at the next sign-in.
      */
+    /** Their currency and time zone (validated by the caller). Amounts are not converted. */
+    setPreferences(userId: number, prefs: { currency: string; timeZone: string }): boolean {
+      return db.prepare('UPDATE users SET currency = ?, time_zone = ? WHERE id = ?')
+        .run(prefs.currency, prefs.timeZone, userId).changes > 0;
+    },
+
     setPasswordHash(userId: number, hash: string, opts: { temporary?: boolean } = {}): boolean {
       return db.transaction(() => {
         const ok = db.prepare('UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?')

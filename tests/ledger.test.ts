@@ -536,7 +536,7 @@ describe('migration 5', () => {
 
     migrate(db);
     db.pragma('foreign_keys = ON');
-    expect(db.pragma('user_version', { simple: true })).toBe(5);
+    expect(db.pragma('user_version', { simple: true })).toBe(loadMigrations().length);
     expect(db.pragma('foreign_key_check')).toEqual([]);
     expect(db.prepare('SELECT user_id, kind, account_id, note FROM entries ORDER BY id').all()).toEqual([
       { user_id: uid, kind: 'expense', account_id: null, note: 'old spend' },

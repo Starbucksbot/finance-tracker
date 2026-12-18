@@ -146,6 +146,10 @@ CREATE TABLE budgets (
        CHECK ((kind = 'save') = (target_cents IS NOT NULL))
      );
      CREATE INDEX goals_user ON goals(user_id);`,
+
+    // 6: each person's own currency and time zone (NULL = the server's CURRENCY / TZ).
+    `ALTER TABLE users ADD COLUMN currency TEXT CHECK (currency IS NULL OR currency GLOB '[A-Z][A-Z][A-Z]');
+     ALTER TABLE users ADD COLUMN time_zone TEXT CHECK (time_zone IS NULL OR length(time_zone) BETWEEN 1 AND 64);`,
   ];
 }
 

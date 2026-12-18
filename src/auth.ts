@@ -166,6 +166,8 @@ export function requireLogin(repo: AuthRepo): RequestHandler {
         username: user.username,
         displayName: user.displayName,
         mustChangePassword: user.mustChangePassword,
+        currency: user.currency,
+        timeZone: user.timeZone,
       };
       return next();
     }

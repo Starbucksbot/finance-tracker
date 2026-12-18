@@ -8,7 +8,7 @@ export function parseAmount(input: string): number | null {
   let s = input
     .normalize('NFKC')
     .trim()
-    .replace(/^\$\s*/, '')
+    .replace(/^[$€]\s*/, '')
     .replace(/\s/g, '');
   if (/^[.,]\d{1,2}$/.test(s)) s = `0.${s.slice(1)}`; // ".50" typed on a phone keypad
   if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s)) s = s.replace(/,/g, '');
@@ -20,10 +20,34 @@ export function parseAmount(input: string): number | null {
   return cents;
 }
 
-/** "$1,234.50" — for display. */
+/** Currencies a person can pick in Settings. Changing it relabels amounts; nothing is converted. */
+export const CURRENCIES = ['USD', 'CAD', 'EUR'] as const;
+export type Currency = (typeof CURRENCIES)[number];
+export const CURRENCY_NAMES: Record<Currency, string> = {
+  USD: 'US dollar',
+  CAD: 'Canadian dollar',
+  EUR: 'Euro',
+};
+
+const formatters = new Map<string, Intl.NumberFormat>();
+const formatter = (currency: string): Intl.NumberFormat => {
+  let f = formatters.get(currency);
+  if (!f) {
+    // narrowSymbol: "$12.50" for CAD too, not "CA$12.50"; the person knows their own currency.
+    f = new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' });
+    formatters.set(currency, f);
+  }
+  return f;
+};
+
+/** "$1,234.50", "€1,234.50" — for display. */
 export function formatCents(cents: number, currency = 'USD'): string {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(cents / 100);
+  return formatter(currency).format(cents / 100);
 }
+
+/** "$", "€" — shown in front of amount fields. */
+export const currencySymbol = (currency: string): string =>
+  formatter(currency).formatToParts(0).find((p) => p.type === 'currency')?.value ?? currency;
 
 /** "1234.50" — plain decimal for form fields and CSV. */
 export function centsToInput(cents: number): string {

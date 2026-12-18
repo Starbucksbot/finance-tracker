@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { backupFileName, msUntilNext, pruneBackups, runBackup, startBackups } from '../src/backup.js';
-import { openDb } from '../src/db/index.js';
+import { loadMigrations, openDb } from '../src/db/index.js';
 import { createRepo } from '../src/db/repo.js';
 import { addUser } from './helpers.js';
 
@@ -51,7 +51,7 @@ describe('runBackup', () => {
     const copy = new Database(path!, { readonly: true });
     expect(copy.pragma('integrity_check', { simple: true })).toBe('ok');
     expect(copy.prepare('SELECT note FROM entries').all()).toEqual([{ note: 'kept' }]);
-    expect(copy.pragma('user_version', { simple: true })).toBe(5);
+    expect(copy.pragma('user_version', { simple: true })).toBe(loadMigrations().length);
     copy.close();
   });
 

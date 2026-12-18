@@ -1,0 +1,49 @@
+<%- include('partials/head', { title, csrf }) %>
+<main class="page has-nav">
+  <a class="back" href="/more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>More</a>
+  <h1>Settings</h1>
+  <p class="muted">These are just for you. Everyone else keeps their own.</p>
+  <% if (saved) { %>
+    <%# Focus lands here so screen readers announce it. %>
+    <p class="msg msg-ok" role="status" tabindex="-1" autofocus>Saved.</p>
+  <% } %>
+  <% if (error) { %>
+    <p class="msg msg-error" role="alert"><%= error %></p>
+  <% } %>
+
+  <form method="post" action="/settings" class="stack">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <div>
+      <label class="lab" for="currency">Currency</label>
+      <select class="field" id="currency" name="currency" aria-describedby="currency-hint">
+        <% for (const c of currencies) { %>
+          <option value="<%= c.value %>"<%= c.value === values.currency ? ' selected' : '' %>><%= c.label %></option>
+        <% } %>
+      </select>
+      <p class="hint" id="currency-hint">Only changes the symbol. Amounts you already entered keep the same numbers; nothing is converted.</p>
+    </div>
+    <div>
+      <label class="lab" for="timeZone">Time zone</label>
+      <select class="field" id="timeZone" name="timeZone" aria-describedby="tz-hint">
+        <% if (extraZone) { %>
+          <option value="<%= extraZone.value %>" selected><%= extraZone.label %></option>
+        <% } %>
+        <optgroup label="Common">
+          <% for (const z of common) { %>
+            <option value="<%= z.value %>"<%= z.value === values.timeZone ? ' selected' : '' %>><%= z.label %></option>
+          <% } %>
+        </optgroup>
+        <optgroup label="All time zones">
+          <% for (const z of all) { %>
+            <%# Skip the one already selected in Common, so a zone is never selected twice. %>
+            <option value="<%= z.value %>"<%= z.value === values.timeZone && !common.some((c) => c.value === z.value) ? ' selected' : '' %>><%= z.label %></option>
+          <% } %>
+        </optgroup>
+      </select>
+      <p class="hint" id="tz-hint">Decides when your day and your month start.</p>
+    </div>
+    <button type="submit" class="btn btn-primary">Save</button>
+  </form>
+</main>
+<%- include('partials/nav') %>
+<%- include('partials/foot') %>

@@ -1,24 +1,39 @@
 import type { Request, Response } from 'express';
 import type { Config } from '../config.js';
 import type { Repo } from '../db/repo.js';
+import { formatCents } from '../money.js';
 import { isMonth, todayIn, type Month } from '../months.js';
 
-/** What every signed-in page needs: the person's data, and "today" in the app's time zone. */
+/** The signed-in person's own currency and time zone (the server's defaults filled in). */
+export interface Prefs {
+  currency: string;
+  timeZone: string;
+}
+
+/** What every signed-in page needs: the person's data, and "today" in their time zone. */
 export interface RouteCtx {
   config: Config;
   repo: Repo;
   /** Current time in ms (injectable for tests). */
   now: () => number;
-  /** Today's date ('YYYY-MM-DD') in the configured time zone. */
+  /** Today's date ('YYYY-MM-DD') in the person's time zone. */
   today(): string;
-  /** This month ('YYYY-MM') in the configured time zone. */
+  /** This month ('YYYY-MM') in the person's time zone. */
   thisMonth(): Month;
+  /** "$1,234.50" in the person's currency. */
+  money(cents: number): string;
   /** `v` if it's a real 'YYYY-MM', else this month (a bad ?month= never errors). */
   monthOr(v: unknown): Month;
 }
 
-export function makeRouteCtx(config: Config, repo: Repo, now: () => number): RouteCtx {
-  const today = (): string => todayIn(config.TZ, new Date(now()));
+export function makeRouteCtx(
+  config: Config,
+  repo: Repo,
+  now: () => number,
+  /** The current request's person; the server defaults when not given (tests). */
+  prefs: () => Prefs = () => ({ currency: config.CURRENCY, timeZone: config.TZ }),
+): RouteCtx {
+  const today = (): string => todayIn(prefs().timeZone, new Date(now()));
   const thisMonth = (): Month => today().slice(0, 7);
   return {
     config,
@@ -26,6 +41,7 @@ export function makeRouteCtx(config: Config, repo: Repo, now: () => number): Rou
     now,
     today,
     thisMonth,
+    money: (cents) => formatCents(cents, prefs().currency),
     monthOr: (v) => (typeof v === 'string' && isMonth(v) ? v : thisMonth()),
   };
 }

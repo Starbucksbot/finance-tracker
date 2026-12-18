@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { join } from 'node:path';
-import { formatCents } from './money.js';
+import { currencySymbol, formatCents } from './money.js';
 import { csrfProtection, requireLogin, requireOwnPassword, sessionMiddleware } from './auth.js';
 import type { Config } from './config.js';
 import type { Db } from './db/index.js';
@@ -14,7 +14,8 @@ import { budgetsRouter } from './routes/budgets.js';
 import { exportRouter } from './routes/export.js';
 import { moreRouter } from './routes/more.js';
 import { passwordRouter } from './routes/password.js';
-import { makeRouteCtx } from './routes/ctx.js';
+import { settingsRouter } from './routes/settings.js';
+import { makeRouteCtx, type Prefs } from './routes/ctx.js';
 
 export interface AppDeps {
   config: Config;
@@ -47,15 +48,17 @@ export function createApp(
   // views/, public/ and node_modules/ are found from the working directory (the app root).
   const rootDir = process.cwd();
   const authRepo = createAuthRepo(db);
-  // Each signed-in request runs inside `signedIn.run(userId, …)`. The data repo reads the
-  // account from there for every query and refuses to run without one, so a route can't
-  // reach another person's data even by mistake.
-  const signedIn = new AsyncLocalStorage<number>();
-  const repo = createRepo(db, () => {
-    const id = signedIn.getStore();
-    if (id === undefined) throw new Error('data access outside a signed-in request');
-    return id;
-  });
+  // Each signed-in request runs inside `signedIn.run({ id, …prefs }, …)`. The data repo reads
+  // the account from there for every query and refuses to run without one, so a route can't
+  // reach another person's data even by mistake. "Today" and money formatting read the
+  // person's own time zone and currency from the same place.
+  const signedIn = new AsyncLocalStorage<{ id: number } & Prefs>();
+  const current = (): { id: number } & Prefs => {
+    const store = signedIn.getStore();
+    if (store === undefined) throw new Error('data access outside a signed-in request');
+    return store;
+  };
+  const repo = createRepo(db, () => current().id);
 
   const app = express();
   app.disable('x-powered-by');
@@ -112,28 +115,26 @@ export function createApp(
   app.use(loginRouter({ authRepo, log, failDelayMs: deps.failDelayMs ?? 300 }));
   extra?.(app);
 
-  const symbol = formatCents(0, config.CURRENCY).replace(/[\d.,\s]/g, '');
-  app.use((_req, res, next) => {
-    res.locals['money'] = (cents: number): string => formatCents(cents, config.CURRENCY);
-    res.locals['symbol'] = symbol;
-    next();
-  });
 
   app.use(requireLogin(authRepo));
   app.use(requireOwnPassword);
   app.use(passwordRouter({ authRepo, log, failDelayMs: deps.failDelayMs ?? 300 }));
   app.use((_req, res, next) => {
     res.locals['signedIn'] = true;
-    const user = res.locals['user'] as { id: number };
-    signedIn.run(user.id, next);
+    const user = res.locals['user'] as { id: number; currency: string | null; timeZone: string | null };
+    const prefs: Prefs = { currency: user.currency ?? config.CURRENCY, timeZone: user.timeZone ?? config.TZ };
+    res.locals['money'] = (cents: number): string => formatCents(cents, prefs.currency);
+    res.locals['symbol'] = currencySymbol(prefs.currency);
+    signedIn.run({ id: user.id, ...prefs }, next);
   });
-  const ctx = makeRouteCtx(config, repo, deps.now ?? Date.now);
+  const ctx = makeRouteCtx(config, repo, deps.now ?? Date.now, current);
   app.use(overviewRouter(ctx));
   app.use(entriesRouter(ctx));
   app.use(budgetsRouter(ctx));
   app.use(exportRouter(ctx));
   app.use(categoriesRouter(ctx));
   app.use(moreRouter());
+  app.use(settingsRouter({ authRepo, config, log }));
 
   app.use((_req, res) => {
     res.status(404).render('error', {

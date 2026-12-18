@@ -127,8 +127,8 @@ Change these three lines and leave the rest alone:
 | Line | What to put |
 |---|---|
 | `SESSION_SECRET=` | The 64-character secret you just generated, right after the `=` |
-| `TZ=` | Your time zone, like `America/Chicago` or `America/Los_Angeles`. It decides when a month starts and what "today" is |
-| `CURRENCY=` | Leave `USD` unless you count in something else |
+| `TZ=` | Your time zone, like `America/Chicago` or `America/Los_Angeles`. It decides when a month starts and what "today" is. It's only the starting value: each person can pick their own under **More → Settings** |
+| `CURRENCY=` | Leave `USD` unless you count in something else. Also just the starting value: each person can switch to USD, CAD or EUR under **More → Settings** |
 
 Save with Ctrl+O, then Enter, and exit with Ctrl+X. Leave `NODE_ENV=production`; it turns
 on the secure cookie settings that HTTPS needs.
@@ -172,7 +172,7 @@ only they know it.
 
 For your own account, type your real password and answer `n`.
 
-Anyone can change their password later in the app under **More → Change password**.
+Anyone can change their password later in the app under **More → Change password**, and their currency (USD, CAD or EUR) and time zone under **More → Settings**. Changing the currency only changes the symbol; amounts aren't converted.
 
 Anything already in the app goes to the **first** account you create. The others start empty
 with the default categories. To see who has an account:
@@ -346,8 +346,8 @@ invalid, the app won't start and tells you which.
 | `BACKUP_KEEP`, `BACKUP_HOUR_UTC` | How many backups to keep, and the hour to make one |
 | `SESSION_SECRET` | At least 32 characters |
 | `SESSION_TTL_DAYS` | How long you stay signed in |
-| `CURRENCY` | Three-letter currency code, default `USD` |
-| `TZ` | Time zone for "today" and month boundaries |
+| `CURRENCY` | Three-letter currency code, default `USD`. Each person can override it in Settings |
+| `TZ` | Time zone for "today" and month boundaries. Each person can override it in Settings |
 
 Amounts are stored as whole cents.
 

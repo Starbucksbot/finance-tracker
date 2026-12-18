@@ -167,7 +167,7 @@ describe('accounts: upgrading a database from before accounts', () => {
     db.pragma('foreign_keys = ON');
 
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(5);
+    expect(db.pragma('user_version', { simple: true })).toBe(loadMigrations().length);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(db.prepare('SELECT COUNT(*) AS n FROM sessions').get()).toEqual({ n: 0 });
     expect(db.pragma('foreign_key_check')).toEqual([]);
