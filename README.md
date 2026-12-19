@@ -19,6 +19,7 @@ anywhere, and you don't have to open any ports on the router.
 | Overview | For the month you pick: income, spending, what's left over, a breakdown by category, and the last 12 months as bars you can tap |
 | Entries | Add, edit or delete entries (it asks first before deleting). The category list follows whether you picked Expense or Income |
 | Budgets | A monthly limit for each spending category, with a bar that goes green under 80 %, amber up to 100 % and red past it. "Copy last month" brings the old limits forward |
+| Savings | Savings accounts and investments. Give a savings account its APY and interest gets added on the 1st of each month, compounding to the APY over a year. For a 401k or brokerage account you type in the value when you check it, and it shows how much it's up or down. Money you put in or take out here isn't counted as spending or income. Goals show a target, an optional date, and how much a month gets you there |
 | Categories | Add, rename, recolor or hide them. Hiding one doesn't touch its old entries |
 | Export | A CSV for whatever range of months you choose |
 | Settings | Your currency (USD, CAD or EUR) and time zone |

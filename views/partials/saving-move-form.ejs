@@ -1,0 +1,25 @@
+<div class="sheet-head">
+  <h2><%= title %></h2>
+  <a class="icon-btn" href="/savings" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<form method="post" action="<%= action %>" hx-post="<%= action %>" hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <% if (errors.form) { %><p class="msg msg-error" role="alert"><%= errors.form %></p><% } %>
+
+  <div class="amount<%= errors.amount ? ' has-error' : '' %>">
+    <span class="cur" aria-hidden="true"><%= symbol %></span>
+    <input name="amount" inputmode="decimal" autocomplete="off" placeholder="0.00" aria-label="Amount" value="<%= values.amount %>" required autofocus>
+  </div>
+  <% if (errors.amount) { %><p class="msg msg-error" role="alert"><%= errors.amount %></p><% } %>
+  <p class="hint center"><%= a.name %> has <%= money(a.balanceCents) %>. This isn't counted as spending or income.</p>
+
+  <label class="lab" for="move-date">Date</label>
+  <input id="move-date" class="field<%= errors.date ? ' has-error' : '' %>" type="date" name="date" value="<%= values.date %>" required>
+  <% if (errors.date) { %><p class="msg msg-error" role="alert"><%= errors.date %></p><% } %>
+
+  <label class="lab" for="move-note">Note (optional)</label>
+  <input id="move-note" class="field" name="note" maxlength="200" autocomplete="off" placeholder="<%= dir === 'add' ? 'Paycheck' : 'Car repair' %>" value="<%= values.note %>">
+  <% if (errors.note) { %><p class="msg msg-error" role="alert"><%= errors.note %></p><% } %>
+
+  <button type="submit" class="btn btn-primary"><%= dir === 'add' ? 'Add' : 'Take out' %></button>
+</form>

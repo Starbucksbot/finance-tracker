@@ -1,0 +1,49 @@
+<div class="sheet-head">
+  <h2><%= a.name %></h2>
+  <a class="icon-btn" href="/savings" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<div class="sumcard acct-sum">
+  <strong><%= money(a.balanceCents) %></strong>
+  <% if (a.kind === 'savings') { %>
+    <span><%= a.aprBp > 0 ? formatRate(a.aprBp) + ' APY' : 'No APY set' %><% if (yearlyCents > 0) { %> · about <%= money(yearlyCents) %> a year at this rate<% } %></span>
+    <% if (a.interestThisYearCents) { %><span class="inc"><%= money(a.interestThisYearCents) %> interest so far this year</span><% } %>
+  <% } else { %>
+    <span>Investment<% if (a.changedCents) { %> · <span class="<%= a.changedCents > 0 ? 'inc' : 'neg' %>"><%= a.changedCents > 0 ? 'up ' + money(a.changedCents) : 'down ' + money(-a.changedCents) %> since you added it</span><% } %></span>
+  <% } %>
+</div>
+
+<% if (!a.archived) { %>
+  <div class="acts">
+    <a class="btn btn-primary" href="/savings/accounts/<%= a.id %>/add" hx-get="/savings/accounts/<%= a.id %>/add" hx-target="#sheet-body">Add money</a>
+    <a class="btn btn-secondary" href="/savings/accounts/<%= a.id %>/take" hx-get="/savings/accounts/<%= a.id %>/take" hx-target="#sheet-body">Take out</a>
+    <a class="btn btn-secondary" href="/savings/accounts/<%= a.id %>/balance" hx-get="/savings/accounts/<%= a.id %>/balance" hx-target="#sheet-body"><%= a.kind === 'investment' ? 'Update value' : 'Fix balance' %></a>
+    <a class="btn btn-secondary" href="/savings/accounts/<%= a.id %>/edit" hx-get="/savings/accounts/<%= a.id %>/edit" hx-target="#sheet-body">Edit</a>
+  </div>
+<% } %>
+
+<h3 class="day">History</h3>
+<% if (history.length) { %>
+  <ul class="rows">
+    <% history.forEach(function (e) { %>
+      <li class="row hist">
+        <span class="row-text"><strong><%= e.label %></strong><small><%= e.when %><%= e.future ? ' · scheduled' : '' %><%= e.note ? ' · ' + e.note : '' %></small></span>
+        <span class="amt <%= e.sign > 0 ? 'inc' : '' %>"><%= e.sign > 0 ? '+' : '−' %><%= money(Math.abs(e.amountCents)) %></span>
+      </li>
+    <% }); %>
+  </ul>
+<% } else { %>
+  <p class="note">Nothing yet. Money you add or take out, interest and value updates show up here.</p>
+<% } %>
+
+<% if (!history.length) { %>
+  <a class="btn btn-danger sheet-link" href="/savings/accounts/<%= a.id %>/delete"
+     hx-get="/savings/accounts/<%= a.id %>/delete" hx-target="#sheet-body">Delete this account</a>
+<% } else { %>
+  <form method="post" action="/savings/accounts/<%= a.id %>/<%= a.archived ? 'restore' : 'archive' %>"
+        hx-post="/savings/accounts/<%= a.id %>/<%= a.archived ? 'restore' : 'archive' %>"
+        hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form tight">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <button type="submit" class="btn btn-secondary"><%= a.archived ? 'Show this account again' : 'Hide this account' %></button>
+  </form>
+<% } %>
+<% if (history.length && !a.archived) { %><p class="hint">Hiding keeps its history<%= a.kind === 'savings' && a.aprBp > 0 ? ', and it keeps earning interest' : '' %>.</p><% } %>

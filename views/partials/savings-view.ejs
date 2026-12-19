@@ -1,0 +1,86 @@
+<div id="savings-view">
+  <h1>Savings</h1>
+
+  <% if (!accounts.length && !hidden.length) { %>
+    <div class="empty">
+      <h2>Track what you're saving</h2>
+      <p class="note">Add a savings account with its APY, and the interest is added on the 1st of every month.
+        Add an investment (401k, IRA, brokerage) and update its value whenever you check it.</p>
+    </div>
+  <% } else { %>
+    <div class="cards">
+      <div class="card wide"><small>Total saved</small><strong><%= money(totalCents) %></strong></div>
+      <div class="card"><small>Interest in <%= year %></small><strong class="inc"><%= money(interestThisYearCents) %></strong></div>
+      <div class="card"><small>Added in <%= monthName %></small><strong<%- addedThisMonthCents < 0 ? ' class="neg"' : '' %>><%= addedThisMonthCents < 0 ? '−' + money(-addedThisMonthCents) : money(addedThisMonthCents) %></strong></div>
+    </div>
+
+    <% if (accounts.length) { %>
+      <h2 class="day">Accounts</h2>
+      <ul class="rows">
+        <% accounts.forEach(function (a) { %>
+          <li>
+            <a class="row" href="/savings/accounts/<%= a.id %>" hx-get="/savings/accounts/<%= a.id %>" hx-target="#sheet-body">
+              <span class="av k-<%= a.kind %>" aria-hidden="true"><%= a.kind === 'investment' ? '↗' : '%' %></span>
+              <span class="row-text">
+                <strong><%= a.name %></strong>
+                <% if (a.kind === 'savings') { %>
+                  <small><%= a.aprBp > 0 ? formatRate(a.aprBp) + ' APY' : 'Savings · no APY set' %></small>
+                <% } else if (a.changedCents !== 0) { %>
+                  <small class="<%= a.changedCents > 0 ? 'inc' : 'neg' %>"><%= a.changedCents > 0 ? 'Up ' + money(a.changedCents) : 'Down ' + money(-a.changedCents) %> since added</small>
+                <% } else { %>
+                  <small>Investment</small>
+                <% } %>
+              </span>
+              <span class="amt"><%= money(a.balanceCents) %></span>
+            </a>
+          </li>
+        <% }); %>
+      </ul>
+    <% } %>
+
+    <% if (goals.length || accounts.length) { %><h2 class="day">Goals</h2><% } %>
+    <% if (goals.length) { %>
+      <ul class="blist">
+        <% goals.forEach(function (g) {
+             const st = g.progress.status;
+             const label = st === 'done' ? 'Reached' : st === 'on_track' ? 'On track' : st === 'behind' ? 'Behind' : '';
+             const cls = st === 'done' || st === 'on_track' ? 't-ok' : st === 'behind' ? 't-warn' : 't-none'; %>
+          <li>
+            <a class="bitem goal" href="/savings/goals/<%= g.id %>/edit" hx-get="/savings/goals/<%= g.id %>/edit" hx-target="#sheet-body">
+              <div class="btop"><strong><%= g.name || g.accountName %></strong><% if (label) { %><span class="<%= cls %>"><%= label %></span><% } %></div>
+              <progress class="prog<%= st === 'behind' ? ' p-warn' : '' %>" max="100" value="<%= Math.round(g.progress.pct * 100) %>"><%= Math.round(g.progress.pct * 100) %>%</progress>
+              <div class="bstat"><span><%= money(Math.max(0, g.currentCents)) %> of <%= money(g.targetCents) %></span><b><%= g.byMonth ? 'by ' + shortMonth(g.byMonth) : g.accountName %></b></div>
+              <% if (st !== 'done' && g.byMonth && g.byMonth < thisMonth) { %>
+                <p class="hint">The date has passed: <%= money(g.targetCents - Math.max(0, g.currentCents)) %> to go. Tap to pick a new one.</p>
+              <% } else if (g.progress.neededCents && st !== 'done') { %>
+                <p class="hint">Put in <%= money(g.progress.neededCents) %> a month to make it.</p>
+              <% } %>
+            </a>
+          </li>
+        <% }); %>
+      </ul>
+    <% } %>
+    <% if (accounts.length) { %>
+      <a class="btn btn-secondary add-goal" href="/savings/goals/new" hx-get="/savings/goals/new" hx-target="#sheet-body">Add a goal</a>
+    <% } %>
+
+    <% if (hidden.length) { %>
+      <h2 class="day">Hidden</h2>
+      <ul class="rows">
+        <% hidden.forEach(function (a) { %>
+          <li>
+            <a class="row" href="/savings/accounts/<%= a.id %>" hx-get="/savings/accounts/<%= a.id %>" hx-target="#sheet-body">
+              <span class="av k-<%= a.kind %> dim" aria-hidden="true"><%= a.kind === 'investment' ? '↗' : '%' %></span>
+              <span class="row-text"><strong class="muted"><%= a.name %></strong></span>
+              <span class="amt muted"><%= money(a.balanceCents) %></span>
+            </a>
+          </li>
+        <% }); %>
+      </ul>
+    <% } %>
+  <% } %>
+
+  <a class="fab" href="/savings/accounts/new" hx-get="/savings/accounts/new" hx-target="#sheet-body">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Account
+  </a>
+</div>

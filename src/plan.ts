@@ -9,6 +9,13 @@ import { monthsBetween, shiftMonth, type Month } from './months.js';
 export const monthlyInterest = (owedCents: number, aprBp: number): number =>
   owedCents > 0 && aprBp > 0 ? Math.round((owedCents * aprBp) / 120_000) : 0;
 
+/**
+ * One month's interest on savings at `apyBp` APY (4.00 % = 400). The monthly rate is chosen so
+ * twelve months compounded give exactly the APY: (1 + APY)^(1/12) − 1. Nothing on a balance ≤ 0.
+ */
+export const savingsInterest = (balanceCents: number, apyBp: number): number =>
+  balanceCents > 0 && apyBp > 0 ? Math.round(balanceCents * ((1 + apyBp / 10_000) ** (1 / 12) - 1)) : 0;
+
 /** No plan that takes longer than this is shown as a date. */
 const MAX_PAYOFF_MONTHS = 600;
 

@@ -1,0 +1,12 @@
+<div class="sheet-head">
+  <h2><%= title %></h2>
+  <a class="icon-btn" href="/savings" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<p class="note"><% if (goals.length) { %>Its <%= goals.length === 1 ? 'goal' : goals.length + ' goals' %> (<%= goals.map(function (g) { return g.name || g.accountName; }).join(', ') %>) will be deleted too. <% } %>This can't be undone.</p>
+<form method="post" action="/savings/accounts/<%= a.id %>/delete" hx-post="/savings/accounts/<%= a.id %>/delete"
+      hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form tight">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <button type="submit" class="btn btn-danger">Delete</button>
+  <a class="btn btn-secondary sheet-link" href="/savings/accounts/<%= a.id %>"
+     hx-get="/savings/accounts/<%= a.id %>" hx-target="#sheet-body">Keep it</a>
+</form>

@@ -15,6 +15,7 @@ import { exportRouter } from './routes/export.js';
 import { moreRouter } from './routes/more.js';
 import { passwordRouter } from './routes/password.js';
 import { settingsRouter } from './routes/settings.js';
+import { savingsRouter } from './routes/savings.js';
 import { makeRouteCtx, type Prefs } from './routes/ctx.js';
 
 export interface AppDeps {
@@ -131,6 +132,7 @@ export function createApp(
   app.use(overviewRouter(ctx));
   app.use(entriesRouter(ctx));
   app.use(budgetsRouter(ctx));
+  app.use(savingsRouter(ctx));
   app.use(exportRouter(ctx));
   app.use(categoriesRouter(ctx));
   app.use(moreRouter());

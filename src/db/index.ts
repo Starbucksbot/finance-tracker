@@ -150,6 +150,76 @@ CREATE TABLE budgets (
     // 6: each person's own currency and time zone (NULL = the server's CURRENCY / TZ).
     `ALTER TABLE users ADD COLUMN currency TEXT CHECK (currency IS NULL OR currency GLOB '[A-Z][A-Z][A-Z]');
      ALTER TABLE users ADD COLUMN time_zone TEXT CHECK (time_zone IS NULL OR length(time_zone) BETWEEN 1 AND 64);`,
+
+    // 7: savings earn interest (apr_bp holds the APY for them), investment accounts, and money
+    // added to or taken out of a savings/investment account from outside the app's accounts.
+    `CREATE TABLE accounts_new (
+       id               INTEGER PRIMARY KEY,
+       user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       name             TEXT NOT NULL COLLATE NOCASE CHECK (length(name) BETWEEN 1 AND 40),
+       kind             TEXT NOT NULL CHECK (kind IN ('checking','savings','investment','card','loan')),
+       -- checking/savings: what's in it (may be below zero); investment: what it's worth;
+       -- card/loan: what's owed (never below zero)
+       opening_cents    INTEGER NOT NULL DEFAULT 0
+                        CHECK (abs(opening_cents) <= 100000000000
+                               AND (kind IN ('checking','savings') OR opening_cents >= 0)),
+       -- card/loan: APR; savings: APY. 24.99 % = 2499
+       apr_bp           INTEGER NOT NULL DEFAULT 0 CHECK (apr_bp BETWEEN 0 AND 10000),
+       plan_cents       INTEGER CHECK (plan_cents BETWEEN 1 AND 10000000),   -- planned monthly payment
+       min_cents        INTEGER CHECK (min_cents BETWEEN 1 AND 10000000),    -- minimum payment
+       due_day          INTEGER CHECK (due_day BETWEEN 1 AND 31),
+       color            TEXT NOT NULL DEFAULT '#7F77DD'
+                        CHECK (color GLOB '#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]'),
+       -- loans and savings: last month whose interest was added (on its 1st); never earlier than
+       -- the month it was made. Cards get interest from the statement instead.
+       interest_through TEXT NOT NULL CHECK (interest_through GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+       archived         INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+       created_at       TEXT NOT NULL DEFAULT (datetime('now')),
+       UNIQUE (user_id, name),
+       CHECK (kind IN ('card','loan') OR (plan_cents IS NULL AND min_cents IS NULL AND due_day IS NULL)),
+       CHECK (kind IN ('card','loan','savings') OR apr_bp = 0)
+     );
+     INSERT INTO accounts_new (id, user_id, name, kind, opening_cents, apr_bp, plan_cents, min_cents, due_day,
+                               color, interest_through, archived, created_at)
+       SELECT id, user_id, name, kind, opening_cents, apr_bp, plan_cents, min_cents, due_day,
+              color, interest_through, archived, created_at FROM accounts;
+     DROP TABLE accounts;
+     ALTER TABLE accounts_new RENAME TO accounts;
+     CREATE INDEX accounts_user ON accounts(user_id, kind);
+
+     CREATE TABLE entries_new (
+       id            INTEGER PRIMARY KEY,
+       user_id       INTEGER REFERENCES users(id) ON DELETE CASCADE, -- NULL only for data from before accounts
+       kind          TEXT NOT NULL CHECK (kind IN ('expense','income','payment','transfer','adjust','interest',
+                                                   'deposit','withdrawal')),
+       date          TEXT NOT NULL CHECK (date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+       -- always above zero, except a balance fix, which is the signed difference
+       amount_cents  INTEGER NOT NULL CHECK (CASE WHEN kind = 'adjust' THEN amount_cents <> 0 ELSE amount_cents > 0 END
+                                             AND abs(amount_cents) <= 100000000000),
+       category_id   INTEGER REFERENCES categories(id) ON DELETE RESTRICT,
+       account_id    INTEGER REFERENCES accounts(id) ON DELETE RESTRICT, -- paid from / paid into / fixed
+       to_account_id INTEGER REFERENCES accounts(id) ON DELETE RESTRICT, -- debt paid / money moved to
+       note          TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 200),
+       created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+       updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+       CHECK ((kind IN ('expense','income')) = (category_id IS NOT NULL)),
+       CHECK (kind IN ('expense','income') OR account_id IS NOT NULL),
+       CHECK ((kind IN ('payment','transfer')) = (to_account_id IS NOT NULL)),
+       CHECK (to_account_id IS NULL OR to_account_id <> account_id)
+     );
+     INSERT INTO entries_new (id, user_id, kind, date, amount_cents, category_id, account_id, to_account_id,
+                              note, created_at, updated_at)
+       SELECT id, user_id, kind, date, amount_cents, category_id, account_id, to_account_id,
+              note, created_at, updated_at FROM entries;
+     DROP TABLE entries;
+     ALTER TABLE entries_new RENAME TO entries;
+     CREATE INDEX entries_date ON entries(date);
+     CREATE INDEX entries_cat_date ON entries(category_id, date);
+     CREATE INDEX entries_user_date ON entries(user_id, date);
+     CREATE INDEX entries_account ON entries(account_id, date);
+     CREATE INDEX entries_to_account ON entries(to_account_id, date);
+     -- interest at most once per account per month
+     CREATE UNIQUE INDEX entries_interest_once ON entries(account_id, substr(date, 1, 7)) WHERE kind = 'interest';`,
   ];
 }
 

@@ -1,5 +1,7 @@
 <%- include('partials/head', { title, csrf }) %>
-<main class="page has-nav sheet-page">
+<%# A sheet opened as its own page (no htmx, a new tab, a reload). hx-disable: its forms and links
+    work as plain HTML here, since the list their hx-target names isn't on this page. %>
+<main class="page has-nav sheet-page" hx-disable>
   <%- include('partials/' + partial) %>
 </main>
 <%- include('partials/nav') %>

@@ -5,6 +5,7 @@ import {
   dailyAllowance,
   debtPlan,
   monthlyInterest,
+  savingsInterest,
   payoffProgress,
   saveProgress,
   type Allowance,
@@ -414,12 +415,18 @@ export function createRepo(db: Db, userId: number | (() => number)) {
 
 // ---------- money: accounts, payments, moves, interest, goals ----------
 
-export const ACCOUNT_KINDS = ['checking', 'savings', 'card', 'loan'] as const;
+export const ACCOUNT_KINDS = ['checking', 'savings', 'investment', 'card', 'loan'] as const;
 export type AccountKind = (typeof ACCOUNT_KINDS)[number];
-/** Money you have. */
+/** Money you have, in a bank. */
 export const isCash = (k: AccountKind): boolean => k === 'checking' || k === 'savings';
+/** What the Savings tab shows: savings accounts and investments. */
+export const isSaving = (k: AccountKind): boolean => k === 'savings' || k === 'investment';
+/** Everything you own: checking, savings, investments. */
+export const isAsset = (k: AccountKind): boolean => isCash(k) || k === 'investment';
 /** Money you owe. */
 export const isDebt = (k: AccountKind): boolean => k === 'card' || k === 'loan';
+/** Kinds that carry a yearly rate: APR on cards and loans, APY on savings. */
+export const hasRate = (k: AccountKind): boolean => isDebt(k) || k === 'savings';
 
 export interface MoneyAccount {
   id: number;
@@ -428,11 +435,12 @@ export interface MoneyAccount {
   color: string;
   archived: boolean;
   openingCents: number;
+  /** Card/loan: APR. Savings: APY. Others: 0. */
   aprBp: number;
   planCents: number | null;
   minCents: number | null;
   dueDay: number | null;
-  /** Cash: what's in it. Card/loan: what's owed. */
+  /** Cash: what's in it. Investment: what it's worth. Card/loan: what's owed. */
   balanceCents: number;
   /** Cards and loans only. */
   plan: DebtPlan | null;
@@ -441,8 +449,9 @@ export interface MoneyAccount {
 export interface NewAccount {
   name: string;
   kind: AccountKind;
-  /** Cash: what's in it now. Card/loan: what's owed now. */
+  /** Cash: what's in it now. Investment: what it's worth now. Card/loan: what's owed now. */
   openingCents: number;
+  /** Card/loan: APR. Savings: APY. Ignored for the rest. */
   aprBp?: number;
   planCents?: number | null;
   minCents?: number | null;
@@ -463,6 +472,8 @@ export type MoveError =
   | 'wrong_kind' // e.g. paying from a card, moving money into a loan
   | 'same_account'
   | 'more_than_owed'
+  | 'more_than_balance' // taking out more than an account holds
+  | 'before_last_fix' // a value update dated before a later one on the same account
   | 'no_change'
   | 'duplicate' // card interest already entered for that month
   | 'invalid';
@@ -476,7 +487,7 @@ export interface Move {
   note?: string;
 }
 
-export type ActivityKind = 'expense' | 'income' | 'payment' | 'transfer' | 'adjust' | 'interest';
+export type ActivityKind = 'expense' | 'income' | 'payment' | 'transfer' | 'adjust' | 'interest' | 'deposit' | 'withdrawal';
 
 export interface Activity {
   id: number;
@@ -490,6 +501,26 @@ export interface Activity {
   accountName: string | null;
   toAccountId: number | null;
   toAccountName: string | null;
+}
+
+export interface SavingsAccount extends MoneyAccount {
+  /** Interest added so far this calendar year. */
+  interestThisYearCents: number;
+  /** Sum of the value updates / balance fixes entered: an investment's gain (or loss) since it was added. */
+  changedCents: number;
+  /** Added minus taken out this month. */
+  addedThisMonthCents: number;
+}
+
+export interface SavingsOverview {
+  /** Open savings and investment accounts. */
+  accounts: SavingsAccount[];
+  /** Hidden (archived) ones. */
+  hidden: SavingsAccount[];
+  /** Over the open accounts. */
+  totalCents: number;
+  interestThisYearCents: number;
+  addedThisMonthCents: number;
 }
 
 export interface TodaySummary extends Allowance {
@@ -538,12 +569,14 @@ const ALL_DATES = '9999-99-99';
 
 /**
  * How entries move an account (alias `a`), counting entries dated before the bound date.
- * Cash: income in, spending/payments/moves out, moves in. Debt: spending on a card and
- * interest add to what's owed, payments take it off. Balance fixes carry their own sign.
+ * Cash: income in, spending/payments/moves out, moves in. Savings/investments also take money
+ * added from outside (deposit) and taken out (withdrawal); savings earn interest. Debt: spending
+ * on a card and interest add to what's owed, payments take it off. Balance fixes carry their own sign.
  */
 const BALANCE_SQL = `a.opening_cents + COALESCE((
   SELECT SUM(CASE
-    WHEN e.account_id = a.id AND e.kind IN ('income','adjust','interest') THEN e.amount_cents
+    WHEN e.account_id = a.id AND e.kind IN ('income','adjust','interest','deposit') THEN e.amount_cents
+    WHEN e.account_id = a.id AND e.kind = 'withdrawal' THEN -e.amount_cents
     WHEN e.account_id = a.id AND e.kind = 'expense' THEN CASE WHEN a.kind = 'card' THEN e.amount_cents ELSE -e.amount_cents END
     WHEN e.account_id = a.id AND e.kind IN ('payment','transfer') THEN -e.amount_cents
     WHEN e.to_account_id = a.id AND e.kind = 'transfer' THEN e.amount_cents
@@ -607,27 +640,66 @@ function moneyMethods(db: Db, uid: () => number) {
       ).run(uid(), kind, date, cents, accountId, toId, note).lastInsertRowid,
     );
 
+  /** The lowest balance the account reaches from the end of `date` on (every later entry date included). */
+  const lowestFrom = (accountId: number, date: string): number => {
+    const later = (db.prepare(
+      `SELECT DISTINCT date FROM entries WHERE user_id = ? AND (account_id = ? OR to_account_id = ?) AND date > ?`,
+    ).all(uid(), accountId, accountId, date) as Array<{ date: string }>).map((r) => r.date);
+    return Math.min(...[date, ...later].map((d) => accountRow(accountId, nextDay(d))?.balance ?? 0));
+  };
+
+  /**
+   * A change dated before interest already added to a savings account: take that interest back
+   * out and add it again on the new balances (at the account's current APY). Run inside the
+   * change's transaction.
+   */
+  const redoInterest = (accountId: number, date: string, today: string): void => {
+    const a = db.prepare('SELECT kind FROM accounts WHERE id = ? AND user_id = ?')
+      .get(accountId, uid()) as { kind: AccountKind } | undefined;
+    if (a?.kind !== 'savings') return;
+    const first = (db.prepare(
+      "SELECT MIN(date) AS d FROM entries WHERE user_id = ? AND account_id = ? AND kind = 'interest' AND date > ?",
+    ).get(uid(), accountId, date) as { d: string | null }).d;
+    if (!first) return;
+    db.prepare("DELETE FROM entries WHERE user_id = ? AND account_id = ? AND kind = 'interest' AND date >= ?")
+      .run(uid(), accountId, first);
+    // Months before the first one removed were never due (or are unaffected): start again there.
+    const before = prevMonth(first.slice(0, 7));
+    const from = date.slice(0, 7) > before ? date.slice(0, 7) : before;
+    db.prepare('UPDATE accounts SET interest_through = ? WHERE id = ? AND user_id = ?').run(from, accountId, uid());
+    self.accrueInterest(today);
+  };
+
+  /** Thrown inside a transaction to roll it back. */
+  class Refused extends Error {
+    constructor(readonly code: MoveError) { super(code); }
+  }
+
   const self = {
     /**
-     * Adds any loan interest that's due: on the 1st of each month since it was last added, every
-     * loan with an APR (archived too) grows by balance × APR / 12. Safe to call any number of
-     * times; months are never added twice and never back-filled after an APR change.
+     * Adds any interest that's due, on the 1st of each month since it was last added:
+     * - loans with an APR (archived too) grow by balance × APR / 12;
+     * - savings with an APY (archived too) earn (1 + APY)^(1/12) − 1 of their balance, so a
+     *   full year compounds to exactly the APY.
+     * The balance used is the one at the start of that 1st. Safe to call any number of times;
+     * months are never added twice and never back-filled after a rate change.
      * Cards are left alone: one paid in full by its due date is charged nothing, so card
      * interest is entered from the statement (recordCardInterest). Returns how many were added.
      */
     accrueInterest(today: string): number {
       const thisMonth = today.slice(0, 7);
       return db.transaction(() => {
-        const debts = db.prepare(
-          `SELECT id, apr_bp AS aprBp, interest_through AS through FROM accounts
-           WHERE user_id = ? AND kind = 'loan' AND interest_through < ?`,
-        ).all(uid(), thisMonth) as Array<{ id: number; aprBp: number; through: Month }>;
+        const due = db.prepare(
+          `SELECT id, kind, apr_bp AS aprBp, interest_through AS through FROM accounts
+           WHERE user_id = ? AND kind IN ('loan','savings') AND interest_through < ?`,
+        ).all(uid(), thisMonth) as Array<{ id: number; kind: 'loan' | 'savings'; aprBp: number; through: Month }>;
         let added = 0;
-        for (const d of debts) {
-          // Archived loans too: hiding one doesn't stop what's owed on it from growing.
+        for (const d of due) {
+          // Archived ones too: hiding an account doesn't stop it from growing.
           if (d.aprBp > 0) {
+            const rate = d.kind === 'loan' ? monthlyInterest : savingsInterest;
             for (let m = nextMonth(d.through); m <= thisMonth; m = nextMonth(m)) {
-              const cents = monthlyInterest(accountRow(d.id, monthStart(m))?.balance ?? 0, d.aprBp);
+              const cents = rate(accountRow(d.id, monthStart(m))?.balance ?? 0, d.aprBp);
               if (cents > 0) {
                 added += db.prepare(
                   `INSERT OR IGNORE INTO entries (user_id, kind, date, amount_cents, account_id, note)
@@ -643,7 +715,7 @@ function moneyMethods(db: Db, uid: () => number) {
     },
 
     /**
-     * Checking and savings first, then cards and loans, with balances as of the end of today
+     * Checking, savings and investments first, then cards and loans, with balances as of the end of today
      * (entries dated later count once their day comes). Adds any interest that's due first.
      */
     listAccounts(today: string, opts: { includeArchived?: boolean } = {}): MoneyAccount[] {
@@ -652,7 +724,8 @@ function moneyMethods(db: Db, uid: () => number) {
         `SELECT a.id, a.name, a.kind, a.color, a.archived, a.opening_cents, a.apr_bp, a.plan_cents,
                 a.min_cents, a.due_day, ${BALANCE_SQL} AS balance
          FROM accounts a WHERE a.user_id = ? AND (? OR a.archived = 0)
-         ORDER BY CASE a.kind WHEN 'checking' THEN 0 WHEN 'savings' THEN 1 WHEN 'card' THEN 2 ELSE 3 END,
+         ORDER BY CASE a.kind WHEN 'checking' THEN 0 WHEN 'savings' THEN 1 WHEN 'investment' THEN 2
+                              WHEN 'card' THEN 3 ELSE 4 END,
                   a.name COLLATE NOCASE`,
       ).all(nextDay(today), uid(), opts.includeArchived ? 1 : 0) as AccountRow[];
       return rows.map((r) => toAccount(r, today.slice(0, 7)));
@@ -672,7 +745,7 @@ function moneyMethods(db: Db, uid: () => number) {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           uid(), input.name, input.kind, input.openingCents,
-          debt ? (input.aprBp ?? 0) : 0,
+          hasRate(input.kind) ? (input.aprBp ?? 0) : 0,
           debt ? (input.planCents ?? null) : null,
           debt ? (input.minCents ?? null) : null,
           debt ? (input.dueDay ?? null) : null,
@@ -687,7 +760,11 @@ function moneyMethods(db: Db, uid: () => number) {
       }
     },
 
-    /** Leave a field out to keep it; null clears an optional one. The kind can't change. */
+    /**
+     * Leave a field out to keep it; null clears an optional one. The kind can't change.
+     * Call accrueInterest (getAccount does) before changing a rate, so months already due are
+     * added at the old rate.
+     */
     updateAccount(id: number, patch: AccountPatch): AccountResult {
       const cur = accountRow(id);
       if (!cur) return { ok: false, error: 'not_found' };
@@ -763,7 +840,7 @@ function moneyMethods(db: Db, uid: () => number) {
       })();
     },
 
-    /** Move money between checking and savings. */
+    /** Move money between checking, savings and investments. */
     recordTransfer(m: Move): MoveResult {
       return db.transaction((): MoveResult => {
         if (!amountOk(m.amountCents)) return { ok: false, error: 'invalid' };
@@ -771,7 +848,7 @@ function moneyMethods(db: Db, uid: () => number) {
         const from = openAccount(m.fromId, m.date);
         const to = openAccount(m.toId, m.date);
         if (!from || !to) return { ok: false, error: 'not_found' };
-        if (!isCash(from.kind) || !isCash(to.kind)) return { ok: false, error: 'wrong_kind' };
+        if (!isAsset(from.kind) || !isAsset(to.kind)) return { ok: false, error: 'wrong_kind' };
         return { ok: true, id: insertMove('transfer', from.id, to.id, m.amountCents, m.date, m.note ?? '') };
       })();
     },
@@ -789,11 +866,115 @@ function moneyMethods(db: Db, uid: () => number) {
         if (!Number.isInteger(input.balanceCents) || Math.abs(input.balanceCents) > 100_000_000_000) {
           return { ok: false, error: 'invalid' };
         }
-        if (isDebt(a.kind) && input.balanceCents < 0) return { ok: false, error: 'invalid' };
+        if ((isDebt(a.kind) || a.kind === 'investment') && input.balanceCents < 0) return { ok: false, error: 'invalid' };
+        // On savings and investments a fix is "worth X on that day": one dated before a later fix
+        // would be measured without it, and the two differences would add up.
+        if (isSaving(a.kind)) {
+          const last = db.prepare("SELECT MAX(date) AS d FROM entries WHERE user_id = ? AND account_id = ? AND kind = 'adjust'")
+            .get(uid(), a.id) as { d: string | null };
+          if (last.d && input.date < last.d) return { ok: false, error: 'before_last_fix' };
+        }
         const diff = input.balanceCents - a.balance;
         if (diff === 0) return { ok: false, error: 'no_change' };
-        return { ok: true, id: insertMove('adjust', a.id, null, diff, input.date, input.note ?? '') };
+        if (Math.abs(diff) > 100_000_000_000) return { ok: false, error: 'invalid' };
+        const id = insertMove('adjust', a.id, null, diff, input.date, input.note ?? '');
+        redoInterest(a.id, input.date, today);
+        return { ok: true, id };
       })();
+    },
+
+    /**
+     * Money put into a savings or investment account from outside the app's accounts (a paycheck
+     * split, cash). Not spending or income. Adds any interest that's due first.
+     */
+    recordDeposit(input: { accountId: number; amountCents: number; date: string; note?: string }, today: string): MoveResult {
+      self.accrueInterest(today);
+      return db.transaction((): MoveResult => {
+        if (!amountOk(input.amountCents)) return { ok: false, error: 'invalid' };
+        const a = openAccount(input.accountId, input.date);
+        if (!a) return { ok: false, error: 'not_found' };
+        if (!isSaving(a.kind)) return { ok: false, error: 'wrong_kind' };
+        const id = insertMove('deposit', a.id, null, input.amountCents, input.date, input.note ?? '');
+        redoInterest(a.id, input.date, today);
+        return { ok: true, id };
+      })();
+    },
+
+    /**
+     * Money taken out of a savings or investment account. Refused if the account would go below
+     * zero on that day or on any later one (withdrawals already entered for later dates count).
+     */
+    recordWithdrawal(input: { accountId: number; amountCents: number; date: string; note?: string }, today: string): MoveResult {
+      self.accrueInterest(today);
+      try {
+        return db.transaction((): MoveResult => {
+          if (!amountOk(input.amountCents)) return { ok: false, error: 'invalid' };
+          const asOf = input.date > today ? input.date : today;
+          const a = openAccount(input.accountId, asOf);
+          if (!a) return { ok: false, error: 'not_found' };
+          if (!isSaving(a.kind)) return { ok: false, error: 'wrong_kind' };
+          const id = insertMove('withdrawal', a.id, null, input.amountCents, input.date, input.note ?? '');
+          redoInterest(a.id, input.date, today);
+          if (lowestFrom(a.id, input.date) < 0) throw new Refused('more_than_balance');
+          return { ok: true, id };
+        })();
+      } catch (err) {
+        if (err instanceof Refused) return { ok: false, error: err.code };
+        throw err;
+      }
+    },
+
+    /** The latest entries on one account (newest first), up to `limit`. */
+    listAccountActivity(accountId: number, limit = 20): Activity[] {
+      return db.prepare(
+        `SELECT e.id, e.kind, e.date, e.amount_cents AS amountCents, e.note,
+                c.name AS categoryName, c.color AS categoryColor,
+                e.account_id AS accountId, a.name AS accountName,
+                e.to_account_id AS toAccountId, t.name AS toAccountName
+         FROM entries e
+         LEFT JOIN categories c ON c.id = e.category_id
+         LEFT JOIN accounts a ON a.id = e.account_id
+         LEFT JOIN accounts t ON t.id = e.to_account_id
+         WHERE e.user_id = ? AND (e.account_id = ? OR e.to_account_id = ?)
+         ORDER BY e.date DESC, e.id DESC
+         LIMIT ?`,
+      ).all(uid(), accountId, accountId, limit) as Activity[];
+    },
+
+    /**
+     * Everything the Savings tab shows: savings and investment accounts (balances as of the end
+     * of today), totals over the open ones, and per account the interest earned this year and
+     * the value changes entered (an investment's gain or loss since it was added).
+     */
+    savingsOverview(today: string): SavingsOverview {
+      const year = today.slice(0, 4);
+      const month = today.slice(0, 7);
+      const all = self.listAccounts(today, { includeArchived: true }).filter((a) => isSaving(a.kind));
+      const perAccount = new Map(
+        (db.prepare(
+          `SELECT account_id AS id,
+                  SUM(CASE WHEN kind = 'interest' AND date >= ? AND date < ? THEN amount_cents ELSE 0 END) AS interest,
+                  SUM(CASE WHEN kind = 'adjust' AND date < ? THEN amount_cents ELSE 0 END) AS changed,
+                  SUM(CASE WHEN date >= ? AND date < ? AND kind = 'deposit' THEN amount_cents
+                           WHEN date >= ? AND date < ? AND kind = 'withdrawal' THEN -amount_cents ELSE 0 END) AS added
+           FROM entries WHERE user_id = ? AND account_id IS NOT NULL GROUP BY account_id`,
+        ).all(`${year}-01-01`, nextDay(today), nextDay(today), monthStart(month), nextDay(today),
+          monthStart(month), nextDay(today), uid()) as Array<{ id: number; interest: number; changed: number; added: number }>)
+          .map((r) => [r.id, r]),
+      );
+      const accounts = all.map((a) => {
+        const r = perAccount.get(a.id);
+        return { ...a, interestThisYearCents: r?.interest ?? 0, changedCents: r?.changed ?? 0, addedThisMonthCents: r?.added ?? 0 };
+      });
+      const open = accounts.filter((a) => !a.archived);
+      const total = (f: (a: SavingsAccount) => number): number => open.reduce((n, a) => n + f(a), 0);
+      return {
+        accounts: open,
+        hidden: accounts.filter((a) => a.archived),
+        totalCents: total((a) => a.balanceCents),
+        interestThisYearCents: total((a) => a.interestThisYearCents),
+        addedThisMonthCents: total((a) => a.addedThisMonthCents),
+      };
     },
 
     /** Everything logged on one day, newest first (spending, income, payments, moves, fixes, interest). */
@@ -835,13 +1016,13 @@ function moneyMethods(db: Db, uid: () => number) {
     },
 
     // ---- goals ----
-    /** Payoff: a card or loan with something owed. Save: a checking or savings account and a target. */
+    /** Payoff: a card or loan with something owed. Save: a checking, savings or investment account and a target. */
     createGoal(g: NewGoal, today: string): GoalResult {
       self.accrueInterest(today);
       return db.transaction((): GoalResult => {
         const a = openAccount(g.accountId, today);
         if (!a) return { ok: false, error: 'not_found' };
-        if (g.kind === 'payoff' ? !isDebt(a.kind) : !isCash(a.kind)) return { ok: false, error: 'wrong_kind' };
+        if (g.kind === 'payoff' ? !isDebt(a.kind) : !isAsset(a.kind)) return { ok: false, error: 'wrong_kind' };
         if (g.kind === 'payoff' && a.balance <= 0) return { ok: false, error: 'nothing_owed' };
         if (g.byMonth != null && !isMonth(g.byMonth)) return { ok: false, error: 'invalid' };
         try {

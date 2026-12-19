@@ -1,10 +1,9 @@
 export const MAX_CENTS = 10_000_000;
 
-/**
- * Parse what a person types into integer cents. Accepts "12.50", "12,5", "1 234,56",
- * "1,234.56", "$12". Returns null for anything else (negative, zero, text, 3 decimals, too big).
- */
-export function parseAmount(input: string): number | null {
+/** The most an account can hold or a balance can be set to: $1,000,000,000.00. */
+export const MAX_BALANCE_CENTS = 100_000_000_000;
+
+function parseCents(input: string, opts: { allowZero: boolean; max: number }): number | null {
   let s = input
     .normalize('NFKC')
     .trim()
@@ -16,9 +15,37 @@ export function parseAmount(input: string): number | null {
   if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
   const [whole = '0', frac = ''] = s.split('.');
   const cents = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
-  if (!Number.isSafeInteger(cents) || cents <= 0 || cents > MAX_CENTS) return null;
+  if (!Number.isSafeInteger(cents) || cents < (opts.allowZero ? 0 : 1) || cents > opts.max) return null;
   return cents;
 }
+
+/**
+ * Parse what a person types into integer cents. Accepts "12.50", "12,5", "1 234,56",
+ * "1,234.56", "$12". Returns null for anything else (negative, zero, text, 3 decimals, too big).
+ */
+export const parseAmount = (input: string): number | null => parseCents(input, { allowZero: false, max: MAX_CENTS });
+
+/** Like parseAmount, but for what an account holds: zero is fine, up to MAX_BALANCE_CENTS. */
+export const parseBalance = (input: string): number | null =>
+  parseCents(input, { allowZero: true, max: MAX_BALANCE_CENTS });
+
+/**
+ * A yearly rate typed as a percent ("4.25", "4,25", "4.25 %") → basis points (425).
+ * 0 to 100 %, at most two decimals. null for anything else.
+ */
+export function parseRate(input: string): number | null {
+  const s = input.normalize('NFKC').trim().replace(/\s*%$/, '').replace(',', '.');
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(s)) return null;
+  const [whole = '0', frac = ''] = s.split('.');
+  const bp = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
+  return bp <= 10_000 ? bp : null;
+}
+
+/** 425 → "4.25%". */
+export const formatRate = (bp: number): string => `${(bp / 100).toFixed(2)}%`;
+
+/** 425 → "4.25", 0 → "" — for a rate field. */
+export const rateToInput = (bp: number): string => (bp > 0 ? (bp / 100).toFixed(2) : '');
 
 /** Currencies a person can pick in Settings. Changing it relabels amounts; nothing is converted. */
 export const CURRENCIES = ['USD', 'CAD', 'EUR'] as const;

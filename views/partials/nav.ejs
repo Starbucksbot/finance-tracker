@@ -11,6 +11,10 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg>
     <span>Budgets</span>
   </a>
+  <a href="/savings"<%- tab === 'savings' ? ' class="on" aria-current="page"' : '' %>>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 4l9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"/><path d="M3 20h18"/></svg>
+    <span>Savings</span>
+  </a>
   <a href="/more"<%- tab === 'more' ? ' class="on" aria-current="page"' : '' %>>
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg>
     <span>More</span>

@@ -1,0 +1,48 @@
+<div class="sheet-head">
+  <h2><%= title %></h2>
+  <a class="icon-btn" href="/savings" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<form method="post" action="<%= action %>" hx-post="<%= action %>" hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form account-form">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <% if (errors.form) { %><p class="msg msg-error" role="alert"><%= errors.form %></p><% } %>
+
+  <% if (!account) { %>
+    <fieldset class="seg">
+      <legend class="sr-only">Type</legend>
+      <label><input type="radio" name="kind" value="savings"<%= values.kind !== 'investment' ? ' checked' : '' %>><span>Savings</span></label>
+      <label><input type="radio" name="kind" value="investment"<%= values.kind === 'investment' ? ' checked' : '' %>><span>Investment</span></label>
+    </fieldset>
+    <% if (errors.kind) { %><p class="msg msg-error" role="alert"><%= errors.kind %></p><% } %>
+  <% } %>
+
+  <label class="lab" for="acct-name">Name</label>
+  <input id="acct-name" class="field<%= errors.name ? ' has-error' : '' %>" name="name" maxlength="40" autocomplete="off"
+         placeholder="<%= values.kind === 'investment' ? '401k' : 'High-yield savings' %>" value="<%= values.name %>" required>
+  <% if (errors.name) { %><p class="msg msg-error" role="alert"><%= errors.name %></p><% } %>
+
+  <% if (!account) { %>
+    <label class="lab" for="acct-balance">How much is in it now?</label>
+    <div class="money-field<%= errors.balance ? ' has-error' : '' %>">
+      <span aria-hidden="true"><%= symbol %></span>
+      <input id="acct-balance" name="balance" inputmode="decimal" autocomplete="off" placeholder="0.00" value="<%= values.balance %>" required>
+    </div>
+    <% if (errors.balance) { %><p class="msg msg-error" role="alert"><%= errors.balance %></p><% } %>
+  <% } %>
+
+  <% if (!account || account.kind === 'savings') { %>
+    <div class="rate-field">
+      <label class="lab" for="acct-rate">APY (optional)</label>
+      <div class="money-field<%= errors.rate ? ' has-error' : '' %>">
+        <input id="acct-rate" name="rate" inputmode="decimal" autocomplete="off" placeholder="4.00" value="<%= values.rate %>">
+        <span aria-hidden="true">%</span>
+      </div>
+      <% if (errors.rate) { %><p class="msg msg-error" role="alert"><%= errors.rate %></p><% } %>
+      <p class="hint">Your bank shows it as APY. Interest is added on the 1st of each month<%= account ? '; a new rate counts from the next 1st' : '' %>.</p>
+    </div>
+  <% } %>
+  <% if (!account) { %>
+    <p class="hint invest-hint">For investments, you update the value whenever you check it.</p>
+  <% } %>
+
+  <button type="submit" class="btn btn-primary">Save</button>
+</form>
