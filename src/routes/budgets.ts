@@ -2,7 +2,7 @@ import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { budgetStatus, type BudgetRow, type BudgetStatus } from '../db/repo.js';
 import { centsToInput, parseAmount } from '../money.js';
-import { isMonth, monthLabel, monthName, nextMonth, prevMonth, type Month } from '../months.js';
+import { isMonth, monthLabel, nextMonth, prevMonth, type Month } from '../months.js';
 import { isHtmx, notFound, renderError, type RouteCtx } from './ctx.js';
 
 const LIMIT_ERROR = 'Enter an amount like 400 (up to 100,000).';
@@ -12,6 +12,8 @@ const postSchema = z.object({
   month: z.string().refine(isMonth),
   action: z.enum(['save', 'clear']).default('save'),
   limit: z.string().default(''),
+  /** "Roll over what's left": a ticked checkbox sends 1, an unticked one nothing. */
+  rollover: z.literal('1').optional(),
 });
 
 export interface RowVM extends BudgetRow {
@@ -25,6 +27,14 @@ export interface RowVM extends BudgetRow {
   limitShort: string;
   /** Real percentage used (can exceed 100) for screen readers. */
   usedPct: number;
+  /** "Limit $200 + $35 from last month", or '' when nothing carried over. */
+  carryLine: string;
+  /** "Applies from December 2026 on" when the limit was set in the shown month, else ''. */
+  fromHint: string;
+  /** Rollover is on for the shown month. */
+  rolloverOn: boolean;
+  /** "December 2026": the month a saved limit applies from. */
+  monthTitle: string;
 }
 
 export function budgetsRouter(ctx: RouteCtx): Router {
@@ -33,9 +43,9 @@ export function budgetsRouter(ctx: RouteCtx): Router {
   const money = ctx.money;
   const monthFrom = ctx.monthOr;
 
-  function present(r: BudgetRow): RowVM {
+  function present(r: BudgetRow, month: Month): RowVM {
     const pct = r.ratio === null ? 0 : Math.min(100, Math.round(r.ratio * 100));
-    const left = (r.limitCents ?? 0) - r.spentCents;
+    const left = (r.availableCents ?? 0) - r.spentCents;
     let label: string;
     let side = '';
     switch (r.status) {
@@ -46,27 +56,27 @@ export function budgetsRouter(ctx: RouteCtx): Router {
     }
     return { ...r, pct, tone: r.status, label, side, plainLimit: r.limitCents === null ? '' : centsToInput(r.limitCents),
       limitShort: r.limitCents === null ? '' : new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(r.limitCents / 100),
-      usedPct: r.ratio === null ? 0 : Math.round(r.ratio * 100) };
+      usedPct: r.ratio === null ? 0 : Math.round(r.ratio * 100),
+      carryLine: r.limitCents !== null && r.carryCents > 0 ? `Limit ${money(r.limitCents)} + ${money(r.carryCents)} from last month` : '',
+      fromHint: r.limitCents !== null && r.limitFrom === month ? `Applies from ${monthLabel(month)} on` : '',
+      rolloverOn: r.rolloverFrom !== null && r.rolloverFrom <= month,
+      monthTitle: monthLabel(month) };
   }
 
-  function viewLocals(month: Month, notice = ''): Record<string, unknown> {
-    const rows = repo.budgetProgress(month).map(present);
-    const limited = rows.filter((r) => r.limitCents !== null);
-    const limit = limited.reduce((s, r) => s + (r.limitCents ?? 0), 0);
+  function viewLocals(month: Month): Record<string, unknown> {
+    const rows = repo.budgetProgress(month).map((r) => present(r, month));
+    const limited = rows.filter((r) => r.availableCents !== null);
+    // what's available: each limit plus anything rolled over into it
+    const limit = limited.reduce((s, r) => s + (r.availableCents ?? 0), 0);
     const spent = limited.reduce((s, r) => s + r.spentCents, 0);
-    const prev = prevMonth(month);
     const totalTone = budgetStatus(spent, limit === 0 ? null : limit);
     return {
       month,
       monthTitle: monthLabel(month),
-      prev,
+      prev: prevMonth(month),
       next: nextMonth(month),
-      prevName: monthName(prev),
       rows,
-      hasLimits: limited.length > 0,
-      canCopy: repo.budgetProgress(prev).some((r) => r.limitCents !== null),
       total: limit === 0 ? null : { limit, spent, pct: Math.min(100, Math.round((spent / limit) * 100)), tone: totalTone },
-      notice,
     };
   }
 
@@ -76,30 +86,20 @@ export function budgetsRouter(ctx: RouteCtx): Router {
       notFound(res, 'category');
       return undefined;
     }
-    return present(row);
+    return present(row, month);
   };
 
   router.get('/budgets', (req, res) => {
     const month = monthFrom(req.query['month']);
-    const copied = Number(req.query['copied']);
-    const notice = Number.isInteger(copied) && copied >= 0 && req.query['copied'] !== undefined
-      ? copyNotice(copied, month)
-      : '';
     const editId = Number(req.query['edit']);
     res.render('budgets', {
       title: 'Budgets',
       tab: 'budgets',
       editId: Number.isInteger(editId) ? editId : 0,
       error: '',
-      ...viewLocals(month, notice),
+      ...viewLocals(month),
     });
   });
-
-  function copyNotice(n: number, month: Month): string {
-    return n > 0
-      ? `Copied ${n} ${n === 1 ? 'limit' : 'limits'} from ${monthName(prevMonth(month))}.`
-      : `Nothing new to copy from ${monthName(prevMonth(month))}.`;
-  }
 
   // ---- htmx row fragments (plain browsers use /budgets?edit=ID instead) ----
   router.get('/budgets/:id/edit', (req, res) => {
@@ -125,7 +125,7 @@ export function budgetsRouter(ctx: RouteCtx): Router {
       renderError(res, 400, 'Something is off', "That didn't look right. Go back and try again.");
       return;
     }
-    const { categoryId, month, action, limit } = parsed.data;
+    const { categoryId, month, action, limit, rollover } = parsed.data;
     const cat = repo.getCategory(categoryId);
     if (!cat || cat.kind !== 'expense') {
       renderError(res, 400, 'Something is off', 'Budgets are for spending categories only.');
@@ -138,9 +138,9 @@ export function budgetsRouter(ctx: RouteCtx): Router {
       const cents = parseAmount(limit);
       if (cents === null) {
         const r = rowOr404(res, month, categoryId) ?? present({
-          categoryId, name: cat.name, color: cat.color, archived: cat.archived,
-          spentCents: 0, limitCents: null, ratio: null, status: 'none',
-        });
+          categoryId, name: cat.name, color: cat.color, archived: cat.archived, spentCents: 0, limitCents: null,
+          limitFrom: null, carryCents: 0, availableCents: null, rolloverFrom: null, ratio: null, status: 'none',
+        }, month);
         if (res.headersSent) return;
         res.status(400);
         if (isHtmx(req)) {
@@ -153,18 +153,16 @@ export function budgetsRouter(ctx: RouteCtx): Router {
         }
         return;
       }
+      // the rollover box shows unticked in months before rollover starts, so an unticked box
+      // only turns rollover off when it was on for the shown month
+      const rolloverFrom = repo.budgetProgress(month).find((r) => r.categoryId === categoryId)?.rolloverFrom ?? null;
       repo.setBudget(categoryId, month, cents);
+      if (rollover === '1') repo.setRollover(categoryId, month);
+      else if (rolloverFrom !== null && rolloverFrom <= month) repo.setRollover(categoryId, null);
     }
 
     if (isHtmx(req)) res.render('partials/budgets-view', { ...viewLocals(month), editId: 0, error: '' });
     else res.redirect(303, `/budgets?month=${month}`);
-  });
-
-  router.post('/budgets/copy', (req, res) => {
-    const month = monthFrom((req.body as Record<string, unknown> | undefined)?.['month']);
-    const n = repo.copyBudgetsFromPrevious(month);
-    if (isHtmx(req)) res.render('partials/budgets-view', { ...viewLocals(month, copyNotice(n, month)), editId: 0, error: '' });
-    else res.redirect(303, `/budgets?month=${month}&copied=${n}`);
   });
 
   return router;

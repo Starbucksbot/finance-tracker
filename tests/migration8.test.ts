@@ -47,10 +47,10 @@ const snapshot = (db: Database.Database) => ({
 });
 
 describe('migration 8', () => {
-  it('a fresh database reaches version 8 with every new table', () => {
+  it('a fresh database reaches the latest version with every table migration 8 added', () => {
     const db = openDb(':memory:');
-    expect(loadMigrations()).toHaveLength(8);
-    expect(db.pragma('user_version', { simple: true })).toBe(8);
+    expect(loadMigrations().length).toBeGreaterThanOrEqual(8);
+    expect(db.pragma('user_version', { simple: true })).toBe(loadMigrations().length);
     expect(tables(db)).toEqual(expect.arrayContaining(NEW_TABLES));
     const cols = (db.prepare("SELECT name FROM pragma_table_info('entries')").all() as Array<{ name: string }>).map((c) => c.name);
     expect(cols).toContain('recurring_id');
@@ -62,7 +62,7 @@ describe('migration 8', () => {
   it('keeps every row of a version-7 database', () => {
     const db = v7();
     const before = snapshot(db);
-    migrate(db);
+    migrate(db, loadMigrations().slice(0, 8));
     db.pragma('foreign_keys = ON');
     expect(db.pragma('user_version', { simple: true })).toBe(8);
     expect(snapshot(db)).toEqual(before);
@@ -87,9 +87,9 @@ describe('migration 8', () => {
       old.prepare("INSERT INTO users (username, display_name, password_hash) VALUES ('me', 'Me', 'h')").run();
       old.close();
       const db = openDb(file, { snapshotDir: dir, today: '2026-12-22' });
-      expect(db.pragma('user_version', { simple: true })).toBe(8);
+      expect(db.pragma('user_version', { simple: true })).toBe(loadMigrations().length);
       expect(db.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 1 });
-      expect(existsSync(join(dir, 'finance-pre-v8-2026-12-22.db'))).toBe(true);
+      expect(existsSync(join(dir, `finance-pre-v${loadMigrations().length}-2026-12-22.db`))).toBe(true);
       db.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });

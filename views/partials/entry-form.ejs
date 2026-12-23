@@ -12,6 +12,7 @@
   <% if (back) { %><input type="hidden" name="back" value="<%= back %>"><% } %>
 
   <% if (lastSaved) { %><p class="notice" role="status"><%= lastSaved %></p><% } %>
+  <% if (splitOf) { %><p class="notice split-note"><%= splitOf %>. Changes here are to this part only.</p><% } %>
 
   <% if (favorites.length) { %>
     <p class="lab">Favorites</p>
@@ -37,6 +38,7 @@
   </fieldset>
   <% if (errors.type) { %><p class="msg msg-error" role="alert"><%= errors.type %></p><% } %>
 
+  <div data-split-single<%= splitOpen ? ' hidden' : '' %>>
   <p class="lab">Category</p>
   <div class="chips" role="radiogroup" aria-label="Category">
     <% categories.forEach(function (c) { %>
@@ -47,12 +49,47 @@
     <% }); %>
   </div>
   <% if (errors.categoryId) { %><p class="msg msg-error" role="alert"><%= errors.categoryId %></p><% } %>
+  <% if (!entryId) { %><a class="text-link" href="<%= addHref %>" data-split-open>Split across categories</a><% } %>
+  </div>
+
+  <% if (!entryId) { %>
+    <%# Split: one entry per row, same date and note. Rows past `shown` are revealed by "Add a
+        part" (app.js; without JavaScript the button posts and the form comes back with one more). %>
+    <input type="hidden" name="split" value="<%= splitOpen ? '1' : '' %>" data-split-flag>
+    <fieldset class="split" data-split data-symbol="<%= symbol %>"<%= splitOpen ? '' : ' hidden' %>>
+      <legend class="lab">Split across categories</legend>
+      <% const kindNow = values.type === 'income' ? 'income' : 'expense'; %>
+      <% rows.forEach(function (r, i) { %>
+        <div class="split-row" data-split-row<%= i >= shown ? ' hidden' : '' %>>
+          <select class="field" name="partCat" aria-label="Part <%= i + 1 %> category">
+            <option value="">Category</option>
+            <% [['expense', 'Expense'], ['income', 'Income']].forEach(function (k) { %>
+              <optgroup label="<%= k[1] %>" data-kind="<%= k[0] %>"<%= k[0] !== kindNow ? ' disabled' : '' %>>
+                <% categories.filter(function (c) { return c.kind === k[0]; }).forEach(function (c) { %>
+                  <option value="<%= c.id %>"<%= String(c.id) === r.cat && k[0] === kindNow ? ' selected' : '' %>><%= c.name %></option>
+                <% }); %>
+              </optgroup>
+            <% }); %>
+          </select>
+          <input class="field" name="partAmount" inputmode="decimal" autocomplete="off" placeholder="0.00"
+                 aria-label="Part <%= i + 1 %> amount" value="<%= r.amount %>">
+        </div>
+      <% }); %>
+      <p class="split-left" data-split-left aria-live="polite"></p>
+      <% if (errors.split) { %><p class="msg msg-error" role="alert"><%= errors.split %></p><% } %>
+      <% if (shown < rows.length) { %>
+        <button type="submit" name="addPart" value="1" class="btn btn-secondary" data-split-add formnovalidate>Add a part</button>
+      <% } %>
+      <a class="text-link" href="<%= singleHref %>" data-split-close>Don't split</a>
+    </fieldset>
+  <% } %>
 
   <label class="lab" for="entry-date">Date</label>
   <input id="entry-date" class="field" type="date" name="date" value="<%= values.date %>" required>
   <% if (errors.date) { %><p class="msg msg-error" role="alert"><%= errors.date %></p><% } %>
 
   <% if (!entryId) { %>
+    <div data-split-single<%= splitOpen ? ' hidden' : '' %>>
     <label class="lab" for="entry-repeat">Repeat</label>
     <select id="entry-repeat" class="field<%= errors.repeat ? ' has-error' : '' %>" name="repeat">
       <% repeatOptions.forEach(function (o) { %>
@@ -60,6 +97,7 @@
       <% }); %>
     </select>
     <% if (errors.repeat) { %><p class="msg msg-error" role="alert"><%= errors.repeat %></p><% } %>
+    </div>
   <% } %>
 
   <label class="lab" for="entry-note">Note (optional)</label>

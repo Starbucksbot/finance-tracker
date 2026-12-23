@@ -1,0 +1,76 @@
+<%- include('partials/head', { title, csrf }) %>
+<main class="page has-nav">
+  <a class="back" href="/more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>More</a>
+  <h1>Bills calendar</h1>
+
+  <section class="panel" aria-labelledby="h-bcal">
+    <div class="month-bar cal-bar">
+      <a class="step" href="/bills?month=<%= prev %>" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
+      <h2 id="h-bcal"><%= monthTitle %></h2>
+      <% if (next) { %>
+        <a class="step" href="/bills?month=<%= next %>" aria-label="Next month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+      <% } else { %>
+        <span class="step off" aria-hidden="true"></span>
+      <% } %>
+    </div>
+    <ol class="cal bills-cal" aria-label="Days of <%= monthTitle %>">
+      <% ['S', 'M', 'T', 'W', 'T', 'F', 'S'].forEach(function (w) { %><li class="cal-wd" aria-hidden="true"><%= w %></li><% }); %>
+      <% for (let i = 0; i < lead; i++) { %><li class="cal-blank" aria-hidden="true"></li><% } %>
+      <% days.forEach(function (d) { %>
+        <li class="cal-day bday<%= d.past ? ' past' : '' %><%= d.today ? ' today' : '' %>">
+          <span aria-hidden="true"><%= d.day %></span>
+          <% if (d.count) { %>
+            <span class="bdots" aria-hidden="true"><% if (d.out) { %><i class="b-out"></i><% } %><% if (d.in) { %><i class="b-in"></i><% } %><% if (d.save) { %><i class="b-save"></i><% } %></span>
+          <% } %>
+          <span class="sr-only"><%= shortDate(d.date) %>: <%= d.count ? d.count + (d.count === 1 ? ' repeating entry' : ' repeating entries') : 'nothing' %></span>
+        </li>
+      <% }); %>
+    </ol>
+    <ul class="cal-key" aria-hidden="true">
+      <li><i class="b-out"></i>Going out</li>
+      <li><i class="b-in"></i>Coming in</li>
+      <li><i class="b-save"></i>To savings</li>
+    </ul>
+  </section>
+
+  <div class="cards">
+    <div class="card"><small>Going out</small><strong><%= money(outCents) %></strong></div>
+    <div class="card"><small>Coming in</small><strong class="inc"><%= money(inCents) %></strong></div>
+    <% if (saveCents > 0) { %>
+      <div class="card wide"><small>To savings</small><strong><%= money(saveCents) %></strong></div>
+    <% } %>
+  </div>
+
+  <% if (!groups.length) { %>
+    <div class="empty">
+      <h2>Nothing repeats in <%= monthTitle %></h2>
+      <p class="note"><%= hasRules ? 'None of your repeating entries fall in this month.' : 'Set Repeat on an entry (rent, a paycheck) and it shows up here.' %></p>
+    </div>
+  <% } else { %>
+    <% groups.forEach(function (g) { %>
+      <section class="bills-day" aria-label="<%= g.label %>">
+        <h2 class="day"><%= g.label %></h2>
+        <ul class="rows">
+          <% g.bills.forEach(function (b) { %>
+            <li class="row bill<%= b.posted ? ' posted' : '' %>">
+              <% if (b.kind === 'deposit') { %>
+                <span class="av k-savings" aria-hidden="true">+</span>
+              <% } else { %>
+                <span class="av cat-<%= b.categoryId %>" aria-hidden="true"><%= Array.from(b.title)[0].toUpperCase() %></span>
+              <% } %>
+              <span class="row-text">
+                <%# named by what it is (its note, e.g. Netflix), with the category under it %>
+                <strong><%= b.note || b.title %></strong>
+                <small><%= b.posted ? 'Entered' : 'Coming up' %><%= b.note ? ' · ' + b.title : '' %></small>
+              </span>
+              <span class="amt<%= b.kind === 'income' ? ' inc' : b.kind === 'deposit' ? ' b-save-t' : '' %>"><%= b.kind === 'expense' ? '' : '+' %><%= money(b.amountCents) %></span>
+            </li>
+          <% }); %>
+        </ul>
+      </section>
+    <% }); %>
+  <% } %>
+  <p class="note">Future days show what your repeating entries will add; past days show what they did add. Paused ones are left out. <a class="text-link" href="/recurring">Manage repeating entries</a></p>
+</main>
+<%- include('partials/nav') %>
+<%- include('partials/foot') %>

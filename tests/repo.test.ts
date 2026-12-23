@@ -118,21 +118,123 @@ describe('budgets', () => {
     repo.clearBudget(g, '2026-03');
     expect(repo.budgetProgress('2026-03').find((r) => r.name === 'Groceries')?.limitCents).toBeNull();
   });
-  it('copies last month only where missing', () => {
+  it('carries a limit forward from its month; a later row takes over; earlier months have none', () => {
     const g = cat('Groceries').id;
-    const r = cat('Rent').id;
-    repo.setBudget(g, '2026-02', 100);
-    repo.setBudget(r, '2026-02', 200);
-    repo.setBudget(r, '2026-03', 999);
-    expect(repo.copyBudgetsFromPrevious('2026-03')).toBe(1);
-    const rows = repo.budgetProgress('2026-03');
-    expect(rows.find((x) => x.name === 'Groceries')?.limitCents).toBe(100);
-    expect(rows.find((x) => x.name === 'Rent')?.limitCents).toBe(999);
+    const lim = (m: string) => repo.budgetProgress(m).find((r) => r.categoryId === g)!;
+    expect(repo.setBudget(g, '2026-03', 40000)).toBe(true);
+    expect(lim('2026-02')).toMatchObject({ limitCents: null, limitFrom: null, status: 'none' });
+    expect(lim('2026-03')).toMatchObject({ limitCents: 40000, limitFrom: '2026-03' });
+    expect(lim('2026-11')).toMatchObject({ limitCents: 40000, limitFrom: '2026-03' });
+    expect(lim('2027-02')).toMatchObject({ limitCents: 40000, limitFrom: '2026-03' }); // year end
+    repo.setBudget(g, '2026-06', 50000);
+    expect([lim('2026-05').limitCents, lim('2026-06').limitCents, lim('2030-01').limitCents]).toEqual([40000, 50000, 50000]);
+    // status from the carried limit and that month's own spending
+    add('2026-08-02', 45000, 'Groceries');
+    expect(lim('2026-08')).toMatchObject({ spentCents: 45000, ratio: 0.9, status: 'warn' });
+  });
+
+  it('same value as inherited deletes the month row; updates an existing row; NULL rows are tombstones', () => {
+    const g = cat('Groceries').id;
+    const rows = () => db.prepare('SELECT month, limit_cents AS l FROM budgets ORDER BY month').all();
+    repo.setBudget(g, '2026-03', 40000);
+    repo.setBudget(g, '2026-05', 40000); // same as in force: nothing stored
+    expect(rows()).toEqual([{ month: '2026-03', l: 40000 }]);
+    repo.setBudget(g, '2026-05', 30000);
+    repo.setBudget(g, '2026-05', 35000); // update
+    expect(rows()).toEqual([{ month: '2026-03', l: 40000 }, { month: '2026-05', l: 35000 }]);
+    repo.setBudget(g, '2026-05', 40000); // back to the inherited value: row goes
+    expect(rows()).toEqual([{ month: '2026-03', l: 40000 }]);
+    expect(repo.clearBudget(g, '2026-07')).toBe(true);
+    expect(rows()).toEqual([{ month: '2026-03', l: 40000 }, { month: '2026-07', l: null }]);
+    const lim = (m: string) => repo.budgetProgress(m).find((r) => r.categoryId === g)!.limitCents;
+    expect([lim('2026-06'), lim('2026-07'), lim('2027-07')]).toEqual([40000, null, null]);
+    repo.clearBudget(g, '2026-09'); // already none: nothing stored
+    expect(rows()).toHaveLength(2);
+    repo.clearBudget(g, '2026-03'); // nothing before March: the row simply goes
+    expect(rows()).toEqual([{ month: '2026-07', l: null }]);
+    expect(lim('2026-04')).toBeNull();
+  });
+
+  it('only expense categories the person owns', () => {
+    const other = createRepo(db, addUser(db, 'sam'));
+    const theirs = other.listCategories().find((c) => c.name === 'Rent')!.id;
+    expect(repo.setBudget(theirs, '2026-03', 100)).toBe(false);
+    expect(repo.clearBudget(theirs, '2026-03')).toBe(false);
+    expect(repo.setRollover(theirs, '2026-03')).toBe(false);
+    expect(repo.setBudget(cat('Salary').id, '2026-03', 100)).toBe(false);
+    expect(repo.setRollover(cat('Salary').id, '2026-03')).toBe(false);
+    expect(repo.setBudget(cat('Rent').id, '2026-13', 100)).toBe(false);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM budgets').get()).toEqual({ n: 0 });
+    other.setBudget(theirs, '2026-03', 999);
+    expect(repo.budgetProgress('2026-03').every((r) => r.limitCents === null)).toBe(true);
+    expect(repo.monthBudgetCents('2026-03')).toBe(0);
+    expect(other.monthBudgetCents('2026-05')).toBe(999);
+  });
+
+  it('archiving ends the standing limit after the given month; earlier months keep it', () => {
+    const g = cat('Groceries').id;
+    repo.setBudget(g, '2026-03', 40000);
+    repo.setBudget(g, '2027-01', 45000); // a later month already set: ended too
+    expect(repo.setArchived(g, true, '2026-07')).toBe(true);
+    const lim = (m: string) => repo.budgetProgress(m).find((r) => r.categoryId === g)?.limitCents ?? null;
+    expect([lim('2026-06'), lim('2026-07'), lim('2027-01')]).toEqual([40000, null, null]);
+    expect(repo.budgetProgress('2026-09').some((r) => r.categoryId === g)).toBe(false); // archived, nothing to show
+    expect(repo.setArchived(g, false)).toBe(true);
+    expect(lim('2026-09')).toBeNull(); // restoring doesn't bring it back
+  });
+
+  it('rollover: carries what was left, never what was overspent, from the month it was turned on', () => {
+    const g = cat('Groceries').id;
+    repo.setBudget(g, '2026-01', 20000);
+    add('2026-01-05', 5000, 'Groceries'); // before rollover: no carry from January
+    expect(repo.setRollover(g, '2026-02')).toBe(true);
+    add('2026-02-05', 16500, 'Groceries'); // $35 left
+    add('2026-03-05', 30000, 'Groceries'); // over $235 by $65
+    const row = (m: string) => repo.budgetProgress(m).find((r) => r.categoryId === g)!;
+    expect(row('2026-02')).toMatchObject({ carryCents: 0, availableCents: 20000, rolloverFrom: '2026-02' });
+    expect(row('2026-03')).toMatchObject({ carryCents: 3500, availableCents: 23500, status: 'over' });
+    expect(row('2026-04')).toMatchObject({ carryCents: 0, availableCents: 20000 }); // overspending doesn't reduce April
+    expect(row('2026-05')).toMatchObject({ carryCents: 20000, availableCents: 40000 }); // nothing spent in April
+    expect(repo.monthBudgetCents('2026-05')).toBe(40000);
+    // turning it on again keeps the earlier start; a later start is moved earlier
+    repo.setRollover(g, '2026-04');
+    expect(row('2026-03').rolloverFrom).toBe('2026-02');
+    expect(repo.setRollover(g, null)).toBe(true);
+    expect(row('2026-05')).toMatchObject({ carryCents: 0, availableCents: 20000, rolloverFrom: null });
+    repo.setRollover(g, '2026-04');
+    repo.setRollover(g, '2026-03');
+    expect(row('2026-05').rolloverFrom).toBe('2026-03');
+  });
+
+  it('rollover chain resets after a month with no limit', () => {
+    const g = cat('Groceries').id;
+    repo.setBudget(g, '2026-01', 10000);
+    repo.setRollover(g, '2026-01');
+    repo.clearBudget(g, '2026-03');
+    repo.setBudget(g, '2026-04', 10000);
+    const row = (m: string) => repo.budgetProgress(m).find((r) => r.categoryId === g)!;
+    expect(row('2026-02')).toMatchObject({ carryCents: 10000, availableCents: 20000 });
+    expect(row('2026-03')).toMatchObject({ limitCents: null, carryCents: 0, availableCents: null });
+    expect(row('2026-04')).toMatchObject({ carryCents: 0, availableCents: 10000 });
+    expect(row('2026-05')).toMatchObject({ carryCents: 10000, availableCents: 20000 });
+  });
+
+  it('the daily allowance uses the carried-forward limit plus rollover', () => {
+    repo.setBudget(cat('Groceries').id, '2026-11', 31000);
+    repo.setRollover(cat('Groceries').id, '2026-11');
+    repo.setBudget(cat('Rent').id, '2026-12', 31000);
+    add('2026-11-03', 30000, 'Groceries'); // $10 carried into December
+    add('2026-12-01', 1000, 'Groceries');
+    const t = repo.todaySummary('2026-12-02');
+    expect(t.monthBudgetCents).toBe(31000 + 1000 + 31000);
+    expect(t.daysLeft).toBe(30);
+    expect(t.dailyCents).toBe(Math.floor((63000 - 1000) / 30));
   });
   it('deleting a category removes its budgets', () => {
     const r = repo.createCategory({ name: 'Pets', kind: 'expense', color: '#112233' });
     if (!r.ok) throw new Error('setup');
     repo.setBudget(r.id, '2026-03', 100);
+    repo.setRollover(r.id, '2026-03');
     repo.deleteCategory(r.id);
     expect(db.prepare('SELECT COUNT(*) AS n FROM budgets').get()).toEqual({ n: 0 });
   });

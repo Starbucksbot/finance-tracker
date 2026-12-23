@@ -29,6 +29,11 @@
         <button type="submit" class="btn btn-primary compact" name="action" value="save">Save</button>
       </div>
       <% if (error) { %><p class="msg msg-error" role="alert"><%= error %></p><% } %>
+      <p class="bhint">Applies from <%= r.monthTitle %> on, until you change it.</p>
+      <label class="check">
+        <input type="checkbox" name="rollover" value="1"<%= r.rolloverOn ? ' checked' : '' %>>
+        <span><strong>Roll over what's left</strong><small>What you don't spend is added to next month. Going over never lowers next month.</small></span>
+      </label>
       <div class="bedit-row">
         <% if (r.limitCents !== null) { %>
           <button type="submit" class="btn btn-secondary compact" name="action" value="clear" formnovalidate>Remove limit</button>
@@ -43,5 +48,7 @@
                 aria-label="<%= r.name %>: <%= r.usedPct %>% of the limit used"></progress>
     <% } %>
     <div class="bstat"><b class="t-<%= r.tone %>"><%= r.label %></b><span><%= r.side %></span></div>
+    <% if (r.carryLine) { %><p class="bhint"><%= r.carryLine %></p><% } %>
+    <% if (r.fromHint) { %><p class="bhint"><%= r.fromHint %></p><% } %>
   <% } %>
 </li>

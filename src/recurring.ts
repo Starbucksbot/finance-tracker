@@ -78,6 +78,16 @@ export function dueDates(s: Schedule, start: string, today: string, max = MAX_OC
   return { dates, next: d };
 }
 
+/**
+ * The dates a rule will post from `from` to `to` (both inclusive), given its next date (an
+ * occurrence not posted yet). The same steps postRecurring takes (catchUp, then dueDates), so a
+ * projection always matches what gets posted. At most `max`.
+ */
+export function occurrencesBetween(s: Schedule, nextDate: string, from: string, to: string, max = MAX_OCCURRENCES): string[] {
+  if (to < from) return [];
+  return dueDates(s, catchUp(s, nextDate, from), to, max).dates;
+}
+
 const ordinal = (n: number): string => {
   const rem100 = n % 100;
   if (rem100 >= 11 && rem100 <= 13) return `${n}th`;

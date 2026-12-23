@@ -20,6 +20,8 @@ const payloadSchema = z.object({
     accountId: z.number().int().positive().nullable(),
     note: z.string().max(200),
     recurringId: z.number().int().positive().nullable(),
+    // Left out by tokens made before splits existed (they stay good for their 10 minutes).
+    splitId: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).nullable().optional(),
   }),
 });
 

@@ -1,0 +1,37 @@
+<%- include('partials/head', { title, csrf }) %>
+<main class="page has-nav">
+  <a class="back" href="/more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>More</a>
+  <h1>Import from bank</h1>
+  <p class="muted">Add many entries at once from the file your bank lets you download. You check every line before anything is added.</p>
+  <% if (notice) { %><p class="msg msg-ok" role="status"><%= notice %></p><% } %>
+  <% if (error) { %><p class="msg msg-error" role="alert"><%= error %></p><% } %>
+
+  <ol class="imp-steps">
+    <li>On your bank's website or app, open the account's activity or statements.</li>
+    <li>Choose <strong>Download</strong> or <strong>Export</strong> and pick <strong>CSV</strong> (sometimes called “spreadsheet” or “Excel CSV”).</li>
+    <li>Pick that file below.</li>
+  </ol>
+
+  <%# app.js reads the file on the phone (FileReader), checks its size, puts its text in the box and sends the form.
+      Without JavaScript a picked file can't be sent (it has no name; the form isn't multipart), so the picker
+      starts hidden and the paste box open; app.js shows the picker and folds the paste box away. %>
+  <form method="post" action="/import" class="stack" data-import-form data-max-bytes="<%= maxBytes %>" data-max-rows="<%= maxRows %>">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <input type="hidden" name="fileName" value="" data-import-name>
+    <div hidden data-import-picker>
+      <label class="lab" for="imp-file">Bank file (.csv, 2 MB at most)</label>
+      <input class="field imp-file" id="imp-file" type="file" accept=".csv,.txt,text/csv,text/plain" data-import-file>
+      <p class="msg msg-error" data-import-error role="alert" hidden></p>
+      <p class="hint" data-import-status role="status"></p>
+    </div>
+    <details class="imp-paste" open data-import-paste>
+      <summary>Or paste the file's text</summary>
+      <label class="lab" for="imp-text">The file's text</label>
+      <textarea class="field imp-text" id="imp-text" name="csv" rows="6" spellcheck="false" autocomplete="off" data-import-text></textarea>
+    </details>
+    <button type="submit" class="btn btn-primary">Read file</button>
+  </form>
+  <p class="note">The file is read on this phone and sent only to this app: no bank sign-in, no outside service. Up to <%= maxRows.toLocaleString('en-US') %> lines per file. Lines you've imported before are spotted and left out.</p>
+</main>
+<%- include('partials/nav') %>
+<%- include('partials/foot') %>

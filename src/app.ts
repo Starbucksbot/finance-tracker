@@ -5,10 +5,11 @@ import { currencySymbol, formatCents } from './money.js';
 import { csrfProtection, requireLogin, requireOwnPassword, sessionMiddleware } from './auth.js';
 import type { Config } from './config.js';
 import type { Db } from './db/index.js';
-import { createAuthRepo, createHouseholdRepo, createRepo } from './db/repo.js';
+import { createAuthRepo, createHouseholdRepo, createRepo, createStreakBoardRepo } from './db/repo.js';
 import { loginRouter } from './routes/login.js';
 import { overviewRouter } from './routes/overview.js';
 import { entriesRouter } from './routes/entries.js';
+import { searchRouter } from './routes/search.js';
 import { categoriesRouter } from './routes/categories.js';
 import { budgetsRouter } from './routes/budgets.js';
 import { exportRouter } from './routes/export.js';
@@ -18,7 +19,10 @@ import { settingsRouter } from './routes/settings.js';
 import { savingsRouter } from './routes/savings.js';
 import { sharedGoalsRouter } from './routes/shared.js';
 import { recurringRouter } from './routes/recurring.js';
+import { billsRouter } from './routes/bills.js';
+import { importRouter } from './routes/import.js';
 import { progressRouter } from './routes/progress.js';
+import { yearRouter } from './routes/year.js';
 import { runRecurring } from './recurring.js';
 import { createNotifier, type Notifier } from './notifier.js';
 import { pushRouter } from './routes/push.js';
@@ -135,6 +139,13 @@ export function createApp(
     next();
   });
   app.use(sessionMiddleware(config, authRepo, deps.now ?? Date.now));
+  // Import from bank posts a whole CSV file as text (and the preview a tick + category per
+  // row): 3 MB for /import only, and only once someone is signed in. Everything else stays 10kb.
+  const importBody = express.urlencoded({ extended: false, limit: '3mb', parameterLimit: 20_000 });
+  app.use('/import', (req, res, next) => {
+    if (req.method === 'POST' && req.session.userId !== undefined) importBody(req, res, next);
+    else next();
+  });
   app.use(express.urlencoded({ extended: false, limit: '10kb' }));
   app.use(csrfProtection);
 
@@ -166,7 +177,7 @@ export function createApp(
   // A saved, edited or restored entry can push a budget past 80 % / 100 %: check that person's
   // alerts right away instead of waiting for the next tick (still sent at most once).
   app.use((req, res, next) => {
-    if (req.method === 'POST' && /^\/entries(\/|$)/.test(req.path)) {
+    if (req.method === 'POST' && (/^\/entries(\/|$)/.test(req.path) || /^\/import\/\d+\/confirm$/.test(req.path))) {
       const id = current().id;
       res.on('finish', () => {
         if (res.statusCode < 400) notifier.entrySaved(id);
@@ -176,12 +187,16 @@ export function createApp(
   });
   app.use(pushRouter(ctx, notifier, log));
   app.use(overviewRouter(ctx));
+  app.use(searchRouter(ctx)); // before /entries/:id
   app.use(entriesRouter(ctx));
   app.use(budgetsRouter(ctx));
   app.use(sharedGoalsRouter(ctx, household));
   app.use(savingsRouter(ctx, household));
   app.use(recurringRouter(ctx));
-  app.use(progressRouter(ctx));
+  app.use(billsRouter(ctx));
+  app.use(importRouter(ctx));
+  app.use(progressRouter(ctx, createStreakBoardRepo(db)));
+  app.use(yearRouter(ctx));
   app.use(exportRouter(ctx));
   app.use(categoriesRouter(ctx));
   app.use(moreRouter());
@@ -201,12 +216,16 @@ export function createApp(
     // Client mistakes flagged by body parsing (too large, bad charset, malformed): 4xx, not a crash.
     const status = (err as { status?: unknown }).status;
     if (typeof status === 'number' && status >= 400 && status < 500) {
+      const importing = status === 413 && /^\/import(\/|$)/.test(req.path);
       res.status(status).render('error', {
-        title: status === 413 ? 'Too much text' : 'Something is off',
-        message: status === 413
+        title: importing ? 'File too big' : status === 413 ? 'Too much text' : 'Something is off',
+        message: importing
+          ? 'That file is too big to import in one go (2 MB at most). Export a shorter date range from your bank and try again.'
+          : status === 413
           ? 'That was more text than the app accepts. Shorten it and try again.'
           : "That didn't look right. Go back, reload the page, and try again.",
         csrf: '',
+        ...(importing ? { back: '/import' } : {}),
       });
       return;
     }

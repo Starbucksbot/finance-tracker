@@ -7,6 +7,7 @@ import {
   monthsToPayoff,
   paymentFor,
   payoffProgress,
+  rolloverMonths,
   saveProgress,
 } from '../src/plan.js';
 
@@ -139,5 +140,42 @@ describe('daily allowance', () => {
     expect(dailyAllowance(100, 0, 0, '2028-02-29').daysLeft).toBe(1);
     expect(dailyAllowance(100, 0, 0, '2027-02-01').daysLeft).toBe(28);
     expect(dailyAllowance(100, 0, 0, '2026-12-31').daysLeft).toBe(1);
+  });
+});
+
+describe('rolloverMonths', () => {
+  const m = (month: string, limitCents: number | null, spentCents: number) => ({ month, limitCents, spentCents });
+  const carry = (list: ReturnType<typeof rolloverMonths>) => list.map((x) => [x.carryCents, x.availableCents]);
+
+  it('off: available is the limit, nothing carries', () => {
+    const out = rolloverMonths([m('2026-01', 10000, 0), m('2026-02', 10000, 0)], null);
+    expect(carry(out)).toEqual([[0, 10000], [0, 10000]]);
+    expect(out[1]).toMatchObject({ month: '2026-02', limitCents: 10000, spentCents: 0 });
+  });
+
+  it('carries only unspent money, starting after the rollover month', () => {
+    const out = rolloverMonths([
+      m('2025-11', 10000, 0),     // before rollover: nothing carried out of it
+      m('2025-12', 10000, 4000),  // rollover starts: carry 0, 6000 left
+      m('2026-01', 10000, 20000), // 16000 available, over by 4000 (across the year end)
+      m('2026-02', 10000, 2500),  // overspending never reduces: carry 0
+      m('2026-03', 12000, 0),     // 7500 carried
+    ], '2025-12');
+    expect(carry(out)).toEqual([[0, 10000], [0, 10000], [6000, 16000], [0, 10000], [7500, 19500]]);
+  });
+
+  it('a month without a limit resets the chain', () => {
+    const out = rolloverMonths([m('2026-01', 10000, 0), m('2026-02', null, 0), m('2026-03', 10000, 0), m('2026-04', 10000, 1000)], '2026-01');
+    expect(carry(out)).toEqual([[0, 10000], [0, null], [0, 10000], [10000, 20000]]);
+  });
+
+  it('a gap in the months is a reset; empty list is fine', () => {
+    expect(carry(rolloverMonths([m('2026-01', 10000, 0), m('2026-03', 10000, 0)], '2026-01'))).toEqual([[0, 10000], [0, 10000]]);
+    expect(rolloverMonths([], '2026-01')).toEqual([]);
+  });
+
+  it('carry compounds while nothing is spent', () => {
+    const months = ['2026-01', '2026-02', '2026-03', '2026-04'].map((x) => m(x, 5000, 0));
+    expect(rolloverMonths(months, '2026-01').map((x) => x.availableCents)).toEqual([5000, 10000, 15000, 20000]);
   });
 });

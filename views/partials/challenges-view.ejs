@@ -1,0 +1,36 @@
+<%# /progress: this week's challenges (swapped in whole after starting or stopping one). %>
+<section class="panel" id="challenges-view" aria-labelledby="h-chal">
+  <h2 id="h-chal">This week's challenges</h2>
+  <% if (!challenges.length) { %>
+    <p class="muted pad">None going. Pick one to make this week count.</p>
+  <% } else { %>
+    <ul class="challenges">
+      <% challenges.forEach(function (c) { %>
+        <li>
+          <a class="chal" href="/challenges/<%= c.id %>" hx-get="/challenges/<%= c.id %>" hx-target="#sheet-body">
+            <span class="chal-top"><strong><%= c.title %></strong><em class="chal-st st-<%= c.state %>"><%= c.status %></em></span>
+            <progress class="prog <%= c.bar %>" max="<%= c.max %>" value="<%= c.value %>" aria-hidden="true"></progress>
+            <small><%= c.label %></small>
+          </a>
+        </li>
+      <% }); %>
+    </ul>
+  <% } %>
+  <% if (canStart) { %>
+    <a class="btn btn-secondary add-goal" href="/challenges/new" hx-get="/challenges/new" hx-target="#sheet-body">Start a challenge</a>
+  <% } else { %>
+    <p class="note">Up to <%= maxChallenges %> at a time. Stop one to start another.</p>
+  <% } %>
+  <% if (lastWeek.length) { %>
+    <h3 class="sub-h">Last week</h3>
+    <ul class="challenges">
+      <% lastWeek.forEach(function (c) { %>
+        <li class="chal done">
+          <span class="chal-top"><strong><%= c.title %></strong><em class="chal-st st-<%= c.state %>"><%= c.status %></em></span>
+          <small><%= c.label %></small>
+        </li>
+      <% }); %>
+    </ul>
+  <% } %>
+  <p class="note">Weeks run Monday to Sunday. Started mid-week, a challenge counts from that day.</p>
+</section>

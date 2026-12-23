@@ -50,6 +50,8 @@ const notifySchema = z.object({
   recurring: checkbox,
 });
 
+const streakSchema = z.object({ share: checkbox });
+
 /** "8 PM" for the reminder hour picker. */
 const hourLabel = (h: number): string => `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'AM' : 'PM'}`;
 const HOURS: Option[] = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: hourLabel(h) }));
@@ -69,7 +71,7 @@ export function settingsRouter({ authRepo, repo, config, log }: Deps): Router {
     res: Response,
     status: number,
     values: { currency: string; timeZone: string },
-    opts: { saved?: boolean; error?: string; notifySaved?: boolean; notifyError?: string } = {},
+    opts: { saved?: boolean; error?: string; notifySaved?: boolean; notifyError?: string; streakSaved?: boolean } = {},
   ): void => {
     const notify: NotifySettings = repo.notifySettings();
     const { common, all } = zones();
@@ -96,6 +98,8 @@ export function settingsRouter({ authRepo, repo, config, log }: Deps): Router {
       remindHour: notify.remindHour ?? DEFAULT_REMIND_HOUR,
       notifySaved: opts.notifySaved ?? false,
       notifyError: opts.notifyError,
+      shareStreak: repo.sharesStreak(),
+      streakSaved: opts.streakSaved ?? false,
       csrf: req.session.csrf ?? '',
     });
   };
@@ -106,7 +110,24 @@ export function settingsRouter({ authRepo, repo, config, log }: Deps): Router {
   };
 
   router.get('/settings', (req, res) => {
-    render(req, res, 200, current(res), { saved: req.query['saved'] === '1', notifySaved: req.query['saved'] === 'notify' });
+    render(req, res, 200, current(res), {
+      saved: req.query['saved'] === '1',
+      notifySaved: req.query['saved'] === 'notify',
+      streakSaved: req.query['saved'] === 'streak',
+    });
+  });
+
+  // "Show my streak to the others" (the household streak board on /progress).
+  router.post('/settings/streak', (req, res) => {
+    const user = current(res);
+    const parsed = streakSchema.safeParse(req.body);
+    if (!parsed.success) {
+      render(req, res, 400, user, { error: "That didn't look right. Reload the page and try again." });
+      return;
+    }
+    repo.setShareStreak(parsed.data.share === '1');
+    log(`streak sharing changed user=${user.username} share=${parsed.data.share === '1' ? 'on' : 'off'}`);
+    res.redirect(303, '/settings?saved=streak#streaks');
   });
 
   router.post('/settings', (req, res) => {

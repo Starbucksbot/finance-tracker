@@ -88,11 +88,11 @@ describe('entries: validation → 400', () => {
 describe('entries: list, edit, delete', () => {
   it('lists newest first with totals', async () => {
     const { post, get, good, cat } = await setup();
-    await post('/entries', good({ date: '2026-03-02', note: 'older' }));
-    await post('/entries', good({ date: '2026-03-20', note: 'newer', amount: '30' }));
+    await post('/entries', good({ date: '2026-03-02', note: 'Older one' }));
+    await post('/entries', good({ date: '2026-03-20', note: 'Newer one', amount: '30' }));
     await post('/entries', { type: 'income', amount: '1000', date: '2026-03-01', categoryId: String(cat('Salary').id), note: '', month: '2026-03' });
     const html = (await get('/entries?month=2026-03')).text;
-    expect(html.indexOf('newer')).toBeLessThan(html.indexOf('older'));
+    expect(html.indexOf('Newer one')).toBeLessThan(html.indexOf('Older one'));
     expect(html).toContain('March 2026');
     expect(html).toContain('$42.50'); // spent
     expect(html).toContain('$1,000.00'); // income

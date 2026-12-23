@@ -7,6 +7,33 @@
     <a class="step" href="/?month=<%= next %>" aria-label="Next month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
   </header>
 
+  <% if (daily) { %>
+    <% if (daily.setUp) { %>
+      <p class="day-setup"><a class="text-link" href="/budgets">Set budgets to see a daily amount</a></p>
+    <% } else { %>
+      <div class="day-card<%= daily.over ? ' over' : '' %>">
+        <strong><%= daily.headline %></strong>
+        <small><%= daily.detail %></small>
+      </div>
+    <% } %>
+  <% } %>
+  <% if (coming && coming.items.length) { %>
+    <a class="coming-up" href="/bills">
+      <span><span class="muted">Coming up:</span>
+        <% coming.items.forEach(function (b, i) { %><%= i ? ', ' : ' ' %><span class="cu-item"><%= b.note || b.title %> <%= b.kind === 'expense' ? '' : '+' %><%= money(b.amountCents) %> · <%= b.when %></span><% }); %><% if (coming.more) { %> <span class="muted">+<%= coming.more %> more</span><% } %></span>
+      <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+    </a>
+  <% } %>
+
+  <% if (locals.challenges && challenges.length) { %>
+    <a class="chal-card" href="/progress">
+      <span class="chal-card-h">This week's <%= challenges.length === 1 ? 'challenge' : 'challenges' %></span>
+      <% challenges.forEach(function (c) { %>
+        <span class="chal-line"><span><%= c.title %></span><em class="chal-st st-<%= c.state %>"><%= c.state === 'missed' ? 'Missed' : c.label %></em></span>
+      <% }); %>
+    </a>
+  <% } %>
+
   <%- include('partials/celebrate') %>
   <%- include('partials/habit-bar') %>
 

@@ -5,8 +5,8 @@
 // what's due — each push at most once, deduped through notify_log:
 //   - daily reminder at their chosen hour, only if today has no activity yet;
 //   - budget alert when a category first reaches 80 % / 100 % of this month's limit;
-//   - newly earned goal / shared-goal milestones and streak badges;
-//   - "your recap is ready" on the 1st from 09:00;
+//   - newly earned goal / shared-goal milestones, streak badges and weekly challenges won;
+//   - "your recap is ready" on the 1st from 09:00, and "your year in review is ready" on Jan 1;
 //   - (opt-in) a digest of the repeating entries posted today.
 // Nothing found by the tick buzzes the phone overnight: budget alerts, milestones and the digest
 // wait until WAKE_HOUR local (repeating entries and interest are posted just after midnight).
@@ -215,7 +215,7 @@ export function createNotifier(opts: NotifierOptions): Notifier {
    */
   function badgeMessages(repo: Repo, today: string): Message[] {
     const since = shiftDay(today, -1);
-    const fresh = repo.listBadges().filter((b) => b.earnedOn >= since && /^(streak|goal|hh)-/.test(b.code));
+    const fresh = repo.listBadges().filter((b) => b.earnedOn >= since && /^(streak|goal|hh|challenge)-/.test(b.code));
     if (fresh.length === 0) return [];
     const names = repo.badgeNames();
     const top = new Map<string, { code: string; step: number; lower: string[] }>();
@@ -265,6 +265,16 @@ export function createNotifier(opts: NotifierOptions): Notifier {
           key: `recap:${month}`,
           ttl: 24 * HOUR_S,
           payload: { title: 'Monthly recap', body: `Your ${monthName(month)} recap is ready.`, url: `/recap?month=${month}`, tag: 'recap' },
+        });
+      }
+    }
+    if (s.recap && today.endsWith('-01-01') && hour >= RECAP_HOUR) {
+      const year = Number(today.slice(0, 4)) - 1;
+      if (repo.countEntriesBetween(`${year}-01`, `${year}-12`) > 0) {
+        out.push({
+          key: `year:${year}`,
+          ttl: 24 * HOUR_S,
+          payload: { title: 'Year in review', body: `Your ${year} in review is ready.`, url: `/year?year=${year}`, tag: 'year' },
         });
       }
     }

@@ -143,6 +143,227 @@
     }
   });
 
+  // ---- entry form: split across categories ----
+
+  /** "12.50", "12,5", "$1 234,56" → cents, or null (the server checks again, exactly). */
+  function cents(text) {
+    let s = String(text || '').replace(/[\s$€]/g, '');
+    if (!s) return null;
+    if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+    else s = s.replace(/,/g, '');
+    if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+    return Math.round(Number(s) * 100);
+  }
+
+  function splitOn(form, on) {
+    const box = form.querySelector('[data-split]');
+    const flag = form.querySelector('[data-split-flag]');
+    if (!box || !flag) return;
+    box.hidden = !on;
+    flag.value = on ? '1' : '';
+    for (const el of form.querySelectorAll('[data-split-single]')) el.hidden = on;
+    if (on && form.elements.repeat) form.elements.repeat.value = 'never'; // a split can't repeat
+    syncSplitKind(form);
+    updateSplit(form);
+    if (on) box.querySelector('select')?.focus();
+  }
+
+  /** Only the categories of the chosen type can be picked for a part. */
+  function syncSplitKind(form) {
+    const type = form.querySelector('input[name="type"]:checked')?.value === 'income' ? 'income' : 'expense';
+    for (const group of form.querySelectorAll('[data-split] optgroup[data-kind]')) {
+      group.disabled = group.getAttribute('data-kind') !== type;
+    }
+    for (const sel of form.querySelectorAll('[data-split] select')) {
+      const opt = sel.selectedOptions[0];
+      if (opt && opt.parentElement instanceof HTMLOptGroupElement && opt.parentElement.disabled) sel.value = '';
+    }
+  }
+
+  /** The line under the parts: what's left to split (the last part's placeholder shows it too). */
+  function updateSplit(form) {
+    const box = form.querySelector('[data-split]');
+    const out = box?.querySelector('[data-split-left]');
+    if (!box || !out || box.hidden) return;
+    const symbol = box.getAttribute('data-symbol') || '';
+    const show = (c) => `${symbol}${(c / 100).toFixed(2)}`;
+    const rows = [...box.querySelectorAll('[data-split-row]')].filter((r) => !r.hidden);
+    const total = cents(form.elements.amount.value);
+    let sum = 0;
+    for (const r of rows) sum += cents(r.querySelector('input')?.value) || 0;
+    for (const r of rows) r.querySelector('input').placeholder = '0.00';
+    if (total === null) {
+      out.textContent = 'Enter the total above first.';
+      out.className = 'split-left';
+      return;
+    }
+    const left = total - sum;
+    const last = rows[rows.length - 1]?.querySelector('input');
+    if (last && !last.value && left > 0) last.placeholder = (left / 100).toFixed(2);
+    out.textContent = left > 0 ? `Remaining: ${show(left)}` : left < 0 ? `Over by ${show(-left)}` : 'Adds up to the total.';
+    out.className = `split-left${left < 0 ? ' over' : left === 0 ? ' done' : ''}`;
+  }
+
+  document.addEventListener('click', (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    const form = target?.closest('form');
+    if (!target || !form) return;
+    if (target.closest('[data-split-open]')) {
+      e.preventDefault();
+      splitOn(form, true);
+    } else if (target.closest('[data-split-close]')) {
+      e.preventDefault();
+      splitOn(form, false);
+    } else if (target.closest('[data-split-add]')) {
+      e.preventDefault();
+      const next = form.querySelector('[data-split-row][hidden]');
+      if (next) {
+        next.hidden = false;
+        next.querySelector('select')?.focus();
+      }
+      if (!form.querySelector('[data-split-row][hidden]')) target.closest('[data-split-add]').hidden = true;
+      updateSplit(form);
+    }
+  });
+
+  document.addEventListener('input', (e) => {
+    const form = e.target instanceof Element ? e.target.closest('form') : null;
+    if (form?.querySelector('[data-split]')) updateSplit(form);
+  });
+
+  document.addEventListener('change', (e) => {
+    const input = e.target;
+    if (input instanceof HTMLInputElement && input.name === 'type' && input.form?.querySelector('[data-split]')) {
+      syncSplitKind(input.form);
+    }
+  });
+
+  // A form that comes back with the split open (a failed save) shows what's left right away.
+  document.addEventListener('htmx:afterSwap', (e) => {
+    for (const form of e.detail?.target?.querySelectorAll?.('form') || []) {
+      if (form.querySelector('[data-split]:not([hidden])')) updateSplit(form);
+    }
+  });
+  for (const form of document.querySelectorAll('form')) {
+    if (form.querySelector('[data-split]:not([hidden])')) updateSplit(form);
+  }
+
+  // ---- Search ----
+
+  // Results swapped in as you type: say how many matched (the live region stays on the page).
+  // "Show more" swaps itself out: put focus on the start of the new page instead of <body>.
+  document.addEventListener('htmx:afterSwap', () => {
+    const results = document.getElementById('search-results');
+    const status = document.querySelector('[data-search-status]');
+    const text = results?.getAttribute('data-status') || '';
+    if (status && text && status.textContent !== text) status.textContent = text;
+    for (const start of document.querySelectorAll('[data-more-start]:not([data-seen])')) {
+      start.setAttribute('data-seen', '');
+      if (start instanceof HTMLElement) start.focus();
+    }
+  });
+
+  // ---- Import from bank ----
+
+  // Upload: the file picker needs this script, so it starts hidden with the paste box open.
+  for (const form of document.querySelectorAll('[data-import-form]')) {
+    const picker = form.querySelector('[data-import-picker]');
+    const paste = form.querySelector('[data-import-paste]');
+    if (picker instanceof HTMLElement) picker.hidden = false;
+    if (paste instanceof HTMLDetailsElement && !form.querySelector('[data-import-text]')?.value) paste.open = false;
+  }
+
+  // Upload: read the picked file here (FileReader), check it, put its text in the form and send it.
+  document.addEventListener('change', (e) => {
+    const input = e.target;
+    if (!(input instanceof HTMLInputElement) || !input.matches('[data-import-file]')) return;
+    const form = input.closest('[data-import-form]');
+    const file = input.files?.[0];
+    if (!form || !file) return;
+    const errorEl = form.querySelector('[data-import-error]');
+    const statusEl = form.querySelector('[data-import-status]');
+    const maxBytes = Number(form.getAttribute('data-max-bytes')) || 2097152;
+    const maxRows = Number(form.getAttribute('data-max-rows')) || 5000;
+    const fail = (msg) => {
+      if (errorEl) {
+        errorEl.textContent = msg;
+        errorEl.hidden = false;
+      }
+      if (statusEl) statusEl.textContent = '';
+      input.value = '';
+    };
+    if (errorEl) errorEl.hidden = true;
+    if (file.size === 0) return fail('That file is empty.');
+    if (file.size > maxBytes) {
+      return fail('That file is too big to import in one go (2 MB at most). Export a shorter date range and try again.');
+    }
+    if (/\.(xlsx?|pdf|ofx|qfx|qif)$/i.test(file.name)) {
+      return fail('That isn’t a CSV file. In your bank’s download options pick CSV (sometimes “spreadsheet” or “Excel CSV”).');
+    }
+    if (statusEl) statusEl.textContent = 'Reading the file…';
+    const read = (encoding) => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(file, encoding);
+    });
+    void (async () => {
+      try {
+        let text = await read('utf-8');
+        // Not UTF-8 (older bank exports are Windows-1252): read it again that way.
+        if (text.includes('\uFFFD')) text = await read('windows-1252');
+        if (text.includes('\u0000')) return fail('That doesn’t look like a CSV file. Pick the CSV file your bank made.');
+        const lines = text.split(/\r\n|\n|\r/).filter((l) => l.trim() !== '').length;
+        if (lines > maxRows + 60) {
+          return fail(`That file has about ${lines.toLocaleString('en-US')} lines; ${maxRows.toLocaleString('en-US')} at most. Export a shorter date range.`);
+        }
+        // Sent as a form field: it must fit the server's 3 MB once encoded.
+        if (encodeURIComponent(text).length > 3000000) {
+          return fail('That file is too big to import in one go. Export a shorter date range and try again.');
+        }
+        const box = form.querySelector('[data-import-text]');
+        const name = form.querySelector('[data-import-name]');
+        if (!(box instanceof HTMLTextAreaElement)) return;
+        box.value = text;
+        if (name instanceof HTMLInputElement) name.value = file.name.slice(0, 120);
+        if (statusEl) statusEl.textContent = 'Checking the lines…';
+        form.requestSubmit();
+      } catch {
+        fail('Couldn’t read that file. Try downloading it from your bank again.');
+      }
+    })();
+  });
+
+  // Preview: keep the counts and the button in step with the ticks and categories.
+  function updateImportCounts(form) {
+    let include = 0;
+    let need = 0;
+    for (const row of form.querySelectorAll('[data-imp-row]')) {
+      const box = row.querySelector('input[type="checkbox"]');
+      const sel = row.querySelector('select');
+      const on = box instanceof HTMLInputElement && box.checked;
+      if (on) include++;
+      const missing = on && sel instanceof HTMLSelectElement && sel.value === '';
+      if (missing) need++;
+      sel?.classList.toggle('has-error', missing);
+      row.classList.toggle('off', !on);
+    }
+    const count = document.querySelector('[data-imp-count]');
+    const needEl = document.querySelector('[data-imp-need]');
+    const btn = form.querySelector('[data-imp-submit]');
+    if (count) count.textContent = String(include);
+    if (needEl) {
+      needEl.textContent = String(need);
+      needEl.classList.toggle('warn', need > 0);
+    }
+    if (btn) btn.textContent = `Import ${include} ${include === 1 ? 'entry' : 'entries'}`;
+  }
+  document.addEventListener('change', (e) => {
+    const form = e.target instanceof Element ? e.target.closest('[data-import-preview]') : null;
+    if (form) updateImportCounts(form);
+  });
+  for (const form of document.querySelectorAll('[data-import-preview]')) updateImportCounts(form);
+
   // Export page: quick-pick chips fill both month fields, then tell htmx the form changed.
   document.addEventListener('click', (e) => {
     const chip = e.target instanceof Element ? e.target.closest('[data-range-from]') : null;

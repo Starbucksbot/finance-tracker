@@ -323,6 +323,134 @@ CREATE TABLE budgets (
        name  TEXT PRIMARY KEY,
        value TEXT NOT NULL
      );`,
+
+    // 9: standing budgets (a limit holds from its month on; a NULL limit ends it), rollover,
+    // split entries, CSV import (rules, saved column mappings, preview batches), weekly
+    // challenges and the opt-in streak board.
+    // Not deployed yet: later build steps may amend this migration instead of adding a 10th.
+    `CREATE TABLE budgets_new (
+       category_id  INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+       month        TEXT NOT NULL CHECK (month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+       -- applies from this month until the category's next row; NULL = no limit from this month on
+       limit_cents  INTEGER CHECK (limit_cents IS NULL OR limit_cents > 0),
+       PRIMARY KEY (category_id, month)
+     );
+     INSERT INTO budgets_new (category_id, month, limit_cents) SELECT category_id, month, limit_cents FROM budgets;
+     DROP TABLE budgets;
+     ALTER TABLE budgets_new RENAME TO budgets;
+     -- a category archived before this stays without a limit after the last month it had one
+     -- (archiving now ends its limit the same way)
+     INSERT INTO budgets (category_id, month, limit_cents)
+       SELECT b.category_id, strftime('%Y-%m', max(b.month) || '-01', '+1 month'), NULL
+       FROM budgets b JOIN categories c ON c.id = b.category_id
+       WHERE c.archived = 1
+       GROUP BY b.category_id;
+     -- version 8 had a limit only in months with their own row: past months without one (gaps and
+     -- the months after a category's last row) stay without a limit. From this month on, the last
+     -- limit carries forward.
+     INSERT INTO budgets (category_id, month, limit_cents)
+       SELECT b.category_id, strftime('%Y-%m', b.month || '-01', '+1 month'), NULL
+       FROM budgets b
+       WHERE b.limit_cents IS NOT NULL
+         AND strftime('%Y-%m', b.month || '-01', '+1 month') < strftime('%Y-%m', 'now')
+         AND NOT EXISTS (SELECT 1 FROM budgets n
+                         WHERE n.category_id = b.category_id
+                           AND n.month = strftime('%Y-%m', b.month || '-01', '+1 month'));
+
+     -- what's left of an expense category's budget carries into the next month from this month on; NULL = off
+     ALTER TABLE categories ADD COLUMN rollover_from TEXT
+       CHECK (rollover_from IS NULL OR rollover_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]');
+
+     -- the parts of one split entry share an id
+     ALTER TABLE entries ADD COLUMN split_id TEXT CHECK (split_id IS NULL OR length(split_id) BETWEEN 1 AND 64);
+     -- set on entries made by a CSV import: the same bank line is never imported twice
+     ALTER TABLE entries ADD COLUMN import_hash TEXT CHECK (import_hash IS NULL OR length(import_hash) BETWEEN 1 AND 128);
+     CREATE INDEX entries_split ON entries(split_id) WHERE split_id IS NOT NULL;
+     CREATE UNIQUE INDEX entries_import_hash ON entries(user_id, import_hash) WHERE import_hash IS NOT NULL;
+
+     -- learned on import: a merchant key (lowercase) → category
+     CREATE TABLE category_rules (
+       id          INTEGER PRIMARY KEY,
+       user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       pattern     TEXT NOT NULL CHECK (length(pattern) BETWEEN 1 AND 60 AND pattern = lower(pattern)),
+       category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+       created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+       UNIQUE (user_id, pattern)
+     );
+     CREATE INDEX category_rules_category ON category_rules(category_id);
+
+     -- a bank's column mapping, keyed by its normalised header row (JSON, validated on read)
+     CREATE TABLE import_profiles (
+       user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       signature  TEXT NOT NULL CHECK (length(signature) BETWEEN 1 AND 2000),
+       mapping    TEXT NOT NULL CHECK (length(mapping) BETWEEN 2 AND 4000),
+       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+       PRIMARY KEY (user_id, signature)
+     );
+
+     -- an import waiting for review (preview), imported (done) or dropped (cancelled)
+     CREATE TABLE import_batches (
+       id         INTEGER PRIMARY KEY,
+       user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       created_at TEXT NOT NULL DEFAULT (datetime('now')),
+       file_name  TEXT NOT NULL DEFAULT '' CHECK (length(file_name) <= 120),
+       status     TEXT NOT NULL DEFAULT 'preview' CHECK (status IN ('preview','done','cancelled')),
+       -- the file's text while the preview is open (re-read when the person flips the date order,
+       -- the sign or picks columns); cleared once imported
+       source     TEXT CHECK (source IS NULL OR length(source) <= 3000000),
+       -- how the file was read: columns, date order, sign, header signature (JSON, validated on read)
+       options    TEXT NOT NULL DEFAULT '{}' CHECK (length(options) <= 8000)
+     );
+     CREATE INDEX import_batches_user ON import_batches(user_id, status, created_at);
+     -- one line of the file; a row that couldn't be read (flag 'error') may lack date/amount/kind and is never included
+     CREATE TABLE import_rows (
+       batch_id     INTEGER NOT NULL REFERENCES import_batches(id) ON DELETE CASCADE,
+       row_no       INTEGER NOT NULL CHECK (row_no >= 1),
+       date         TEXT CHECK (date IS NULL OR date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+       amount_cents INTEGER CHECK (amount_cents IS NULL OR amount_cents BETWEEN 1 AND 100000000000),
+       kind         TEXT CHECK (kind IS NULL OR kind IN ('expense','income')),
+       description  TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 200),
+       category_id  INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+       -- what the app picked; a different category_id on import teaches a rule
+       suggested_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+       include      INTEGER NOT NULL DEFAULT 1 CHECK (include IN (0, 1)),
+       flag         TEXT CHECK (flag IS NULL OR flag IN ('duplicate','already_imported','pending','transfer','error')),
+       error        TEXT CHECK (error IS NULL OR length(error) <= 200),
+       hash         TEXT CHECK (hash IS NULL OR length(hash) BETWEEN 1 AND 128),
+       PRIMARY KEY (batch_id, row_no),
+       CHECK (flag IS 'error' OR (date IS NOT NULL AND amount_cents IS NOT NULL AND kind IS NOT NULL)),
+       CHECK (flag IS NOT 'error' OR include = 0)
+     );
+     CREATE INDEX import_rows_category ON import_rows(category_id);
+     CREATE INDEX import_rows_suggested ON import_rows(suggested_id);
+
+     -- weekly challenges (Monday–Sunday in the person's zone); at most 3 active (checked in the repo).
+     -- AUTOINCREMENT: a won challenge's badge is 'challenge-<id>', so an id is never handed out twice.
+     CREATE TABLE challenges (
+       id          INTEGER PRIMARY KEY AUTOINCREMENT,
+       user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       kind        TEXT NOT NULL CHECK (kind IN ('no_category','under_amount','no_spend_days','log_every_day')),
+       category_id INTEGER REFERENCES categories(id) ON DELETE CASCADE,
+       target      INTEGER, -- under_amount: cents; no_spend_days / log_every_day: days
+       week_start  TEXT NOT NULL CHECK (week_start GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+                                        AND date(week_start) IS week_start -- a real date
+                                        AND strftime('%w', week_start) IS '1'), -- a Monday
+       -- the day it was started (mid-week starts count from here); NULL = the whole week
+       start_date  TEXT CHECK (start_date IS NULL OR (date(start_date) IS start_date
+                                AND start_date >= week_start AND start_date <= date(week_start, '+6 days'))),
+       status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','won','lost','cancelled')),
+       created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+       CHECK ((kind IN ('no_category','under_amount')) = (category_id IS NOT NULL)),
+       CHECK (kind <> 'under_amount' OR (target IS NOT NULL AND target BETWEEN 1 AND 10000000)),
+       CHECK (kind <> 'no_spend_days' OR (target IS NOT NULL AND target BETWEEN 1 AND 7)),
+       CHECK (kind <> 'log_every_day' OR target IS NULL OR target BETWEEN 1 AND 7),
+       CHECK (kind <> 'no_category' OR target IS NULL)
+     );
+     CREATE INDEX challenges_user ON challenges(user_id, status);
+     CREATE INDEX challenges_category ON challenges(category_id);
+
+     -- opt-in: show my streak on the household streak board
+     ALTER TABLE users ADD COLUMN share_streak INTEGER NOT NULL DEFAULT 0 CHECK (share_streak IN (0, 1));`,
   ];
 }
 

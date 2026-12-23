@@ -7,7 +7,7 @@
  * money added to or taken out of savings; repeating entries don't count) or a "Nothing spent
  * today" check-in.
  */
-import { monthLabel, nextDay, nextMonth, prevMonth, shiftDay, type Month } from './months.js';
+import { monthLabel, nextDay, nextMonth, prevMonth, shiftDay, shortDate, type Month } from './months.js';
 import { daysInMonth, weekdayOf } from './recurring.js';
 
 /** Missed single days bridged automatically, per calendar month. */
@@ -95,14 +95,20 @@ export function streakInfo(activity: Iterable<string>, today: string): Streak {
   };
 }
 
+/**
+ * The longest streak from `first` to `last` (both inclusive; days outside don't count, the same
+ * freeze rules). Days after today are ignored.
+ */
+export function longestBetween(activity: Iterable<string>, first: string, last: string, today: string): number {
+  const end = last < today ? last : today;
+  if (end < first) return 0;
+  const { days } = prepare(activity, end);
+  return walk(days, first, end, today).longest;
+}
+
 /** The longest streak inside one month (days outside it don't count; the same freeze rules). */
 export function longestInMonth(activity: Iterable<string>, month: Month, today: string): number {
-  const first = `${month}-01`;
-  const last = `${month}-${String(daysInMonth(month)).padStart(2, '0')}`;
-  const end = last < today ? last : today;
-  const { days } = prepare(activity, end);
-  if (end < first) return 0;
-  return walk(days, first, end, today).longest;
+  return longestBetween(activity, `${month}-01`, `${month}-${String(daysInMonth(month)).padStart(2, '0')}`, today);
 }
 
 // ---------- no-spend days and the calendar ----------
@@ -175,6 +181,8 @@ export interface BadgeNames {
   goals?: ReadonlyMap<number, string>;
   household?: ReadonlyMap<number, string>;
   categories?: ReadonlyMap<number, string>;
+  /** Weekly challenges by id: their title without amounts (challengeTitle with no `money`). */
+  challenges?: ReadonlyMap<number, string>;
 }
 
 export interface BadgeInfo {
@@ -234,6 +242,11 @@ const BADGES: Array<{
     description: (m) => (m[2] === '100' ? 'You reached your savings goal.' : `${m[2]}% of the way to your savings goal.`),
   },
   {
+    pattern: /^challenge-(\d+)$/,
+    name: (m, n) => `Won: ${n.challenges?.get(Number(m[1])) ?? 'a weekly challenge'}`,
+    description: () => 'You won a weekly challenge.',
+  },
+  {
     pattern: /^hh-(\d+)-(\d+)$/,
     milestone: true,
     name: (m, n) => `${n.household?.get(Number(m[1])) ?? 'Shared goal'} · ${m[2] === '100' ? 'reached' : `${m[2]}%`}`,
@@ -280,7 +293,8 @@ export interface BadgeFacts {
   hasEntry: boolean;
   /** Dates with spending (repeating entries included), from the first activity month on. */
   spentDates: Iterable<string>;
-  /** Budgeted categories per month, with what was spent. */
+  /** Past months with a limit in force per category (carried forward too): limitCents is what was
+   * available that month (limit + rollover), with what was spent. */
   budgets: Array<{ month: Month; categoryId: number; limitCents: number; spentCents: number }>;
   /** Save goals: progress 0–1. */
   goals: Array<{ id: number; pct: number }>;
@@ -408,4 +422,254 @@ export function recapMonthOr(v: unknown, today: string): Month {
 /** On days 1–7 of a month, last month's recap is offered on Home (null otherwise). */
 export function recapBannerMonth(today: string): Month | null {
   return Number(today.slice(8, 10)) <= 7 ? prevMonth(today.slice(0, 7)) : null;
+}
+
+
+// ---------- weekly challenges ----------
+//
+// A week runs Monday to Sunday in the person's time zone. A challenge started mid-week still ends
+// on Sunday and counts from the day it was started; its day targets can't be more than the days
+// left. 'no_category' and 'under_amount' show as missed as soon as they're broken; every
+// challenge is decided (won or lost) once its Sunday is over.
+
+export const CHALLENGE_KINDS = ['no_category', 'under_amount', 'no_spend_days', 'log_every_day'] as const;
+export type ChallengeKind = (typeof CHALLENGE_KINDS)[number];
+export const MAX_ACTIVE_CHALLENGES = 3;
+
+/** Days from Monday: Monday 0 … Sunday 6. */
+const fromMonday = (date: string): number => (weekdayOf(date) + 6) % 7;
+
+/** The Monday of the week `date` is in. */
+export const weekStartOf = (date: string): string => shiftDay(date, -fromMonday(date));
+
+/** The Sunday of the week that starts on `weekStart`. */
+export const weekEndOf = (weekStart: string): string => shiftDay(weekStart, 6);
+
+/** Days from `date` to that week's Sunday, both counted (Monday 7 … Sunday 1). */
+export const daysLeftInWeek = (date: string): number => 7 - fromMonday(date);
+
+export interface ChallengeDef {
+  kind: ChallengeKind;
+  /** no_category / under_amount: in cents for under_amount; days for no_spend_days / log_every_day. */
+  target: number | null;
+  /** The Monday. */
+  weekStart: string;
+  /** The day it was started (null = the whole week). */
+  startDate: string | null;
+}
+
+/** The days a challenge counts: from the day it was started to Sunday. */
+export function challengeWindow(c: Pick<ChallengeDef, 'weekStart' | 'startDate'>): { from: string; to: string } {
+  const to = weekEndOf(c.weekStart);
+  const from = c.startDate !== null && c.startDate > c.weekStart && c.startDate <= to ? c.startDate : c.weekStart;
+  return { from, to };
+}
+
+/** Days from `from` to `to`, both counted (0 when `to` is before `from`). */
+function daysFromTo(from: string, to: string): number {
+  if (to < from) return 0;
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
+}
+
+/**
+ * Can a challenge of `kind` with `target` start on `today`? Day targets: 1 up to the days left
+ * this week (today and Sunday included). Amounts: 1 cent to 100,000.00.
+ */
+export function challengeTargetOk(kind: ChallengeKind, target: number | null, today: string): boolean {
+  const left = daysLeftInWeek(today);
+  switch (kind) {
+    case 'no_category':
+      return target === null;
+    case 'under_amount':
+      return target !== null && Number.isInteger(target) && target >= 1 && target <= 10_000_000;
+    case 'no_spend_days':
+      return target !== null && Number.isInteger(target) && target >= 1 && target <= left;
+    case 'log_every_day':
+      return target === null || (Number.isInteger(target) && target >= 1 && target <= left);
+  }
+}
+
+/** What the repo knows about a challenge's days (only days from its start to min(Sunday, today)). */
+export interface ChallengeFacts {
+  /** Spent in the challenge's category (no_category / under_amount). */
+  categorySpentCents: number;
+  /** Dates with any spending. */
+  spentDates: ReadonlySet<string>;
+  /** Activity dates (see the top of this file). */
+  activity: ReadonlySet<string>;
+}
+
+/**
+ * - on_track: still going and not broken;
+ * - missed: broken before Sunday (no_category, under_amount) — it ends as lost;
+ * - won / lost: Sunday is over.
+ */
+export type ChallengeState = 'on_track' | 'missed' | 'won' | 'lost';
+
+export interface ChallengeProgress {
+  state: ChallengeState;
+  /** no_category: clear days so far; under_amount: cents spent; no_spend_days / log_every_day: days. */
+  done: number;
+  /** no_category / log_every_day: days in the window; under_amount: the limit; no_spend_days: the target. */
+  goal: number;
+  /** Days still to come after today (0 once Sunday has started). */
+  daysAfterToday: number;
+}
+
+export function challengeProgress(c: ChallengeDef, f: ChallengeFacts, today: string): ChallengeProgress {
+  const { from, to } = challengeWindow(c);
+  const ended = today > to;
+  const last = ended ? to : today;
+  const windowDays = daysFromTo(from, to);
+  const daysAfterToday = ended ? 0 : daysFromTo(today < from ? from : shiftDay(today, 1), to);
+  const countDays = (ok: (d: string) => boolean): number => {
+    let n = 0;
+    for (let d = from; d <= last; d = nextDay(d)) if (ok(d)) n += 1;
+    return n;
+  };
+  let done: number;
+  let goal: number;
+  let ok: boolean;
+  let broken = false;
+  switch (c.kind) {
+    case 'no_category':
+      goal = windowDays;
+      broken = f.categorySpentCents > 0;
+      done = broken ? 0 : daysFromTo(from, last);
+      ok = !broken;
+      break;
+    case 'under_amount':
+      goal = c.target ?? 0;
+      done = f.categorySpentCents;
+      broken = done > goal;
+      ok = !broken;
+      break;
+    case 'no_spend_days':
+      goal = c.target ?? 0;
+      done = countDays((d) => f.activity.has(d) && !f.spentDates.has(d));
+      ok = done >= goal;
+      break;
+    case 'log_every_day':
+      goal = Math.min(c.target ?? windowDays, windowDays);
+      done = countDays((d) => f.activity.has(d));
+      ok = done >= goal;
+      break;
+  }
+  const state: ChallengeState = ended ? (ok ? 'won' : 'lost') : broken ? 'missed' : 'on_track';
+  return { state, done, goal, daysAfterToday };
+}
+
+/**
+ * The challenge as a sentence: "No Eating out this week", "Groceries under $100.00 this week",
+ * "3 no-spend days this week", "Log something every day this week". Without `money` the amount
+ * is left out (badge names and pushes never show amounts).
+ */
+export function challengeTitle(
+  c: { kind: ChallengeKind; categoryName: string | null; target: number | null },
+  money?: (cents: number) => string,
+): string {
+  const cat = c.categoryName ?? 'a category';
+  switch (c.kind) {
+    case 'no_category':
+      return `No ${cat} this week`;
+    case 'under_amount':
+      return money ? `${cat} under ${money(c.target ?? 0)} this week` : `${cat} under the limit this week`;
+    case 'no_spend_days':
+      return `${c.target ?? 0} no-spend ${c.target === 1 ? 'day' : 'days'} this week`;
+    case 'log_every_day':
+      return 'Log something every day this week';
+  }
+}
+
+/** "Starts Mon, Dec 21 · ends Sun, Dec 27"-style range for a challenge's days. */
+export const challengeDays = (c: Pick<ChallengeDef, 'weekStart' | 'startDate'>): string => {
+  const { from, to } = challengeWindow(c);
+  return `${shortDate(from)} – ${shortDate(to)}`;
+};
+
+// ---------- year in review ----------
+
+export interface YearMonth {
+  month: Month;
+  incomeCents: number;
+  spentCents: number;
+  /** Added to savings/investments minus taken out. */
+  savedCents: number;
+  /** Spending and income entries. */
+  entries: number;
+}
+
+export interface YearMath {
+  incomeCents: number;
+  spentCents: number;
+  savedCents: number;
+  /** Saved ÷ income, whole percent; null without income. */
+  savingsRatePct: number | null;
+  /** Most left over (income − spent) among months with entries; the earliest on a tie. */
+  best: { month: Month; leftCents: number } | null;
+  /** Least left over; null when fewer than two months have entries. */
+  toughest: { month: Month; leftCents: number } | null;
+  entries: number;
+}
+
+export function yearMath(months: readonly YearMonth[]): YearMath {
+  let incomeCents = 0;
+  let spentCents = 0;
+  let savedCents = 0;
+  let entries = 0;
+  let best: YearMath['best'] = null;
+  let toughest: YearMath['toughest'] = null;
+  let withData = 0;
+  for (const m of [...months].sort((a, b) => (a.month < b.month ? -1 : a.month > b.month ? 1 : 0))) {
+    incomeCents += m.incomeCents;
+    spentCents += m.spentCents;
+    savedCents += m.savedCents;
+    entries += m.entries;
+    if (m.entries === 0) continue;
+    withData += 1;
+    const leftCents = m.incomeCents - m.spentCents;
+    if (!best || leftCents > best.leftCents) best = { month: m.month, leftCents };
+    if (!toughest || leftCents < toughest.leftCents) toughest = { month: m.month, leftCents };
+  }
+  return {
+    incomeCents,
+    spentCents,
+    savedCents,
+    savingsRatePct: incomeCents > 0 ? Math.round((savedCents / incomeCents) * 100) : null,
+    best,
+    toughest: withData >= 2 ? toughest : null,
+    entries,
+  };
+}
+
+/** No-spend days from Jan 1 of `year` to `until` (inclusive, capped at Dec 31). */
+export function noSpendInYear(year: number, spentDates: ReadonlySet<string>, activity: ReadonlySet<string>, until: string): number {
+  let n = 0;
+  for (let m = 1; m <= 12; m++) {
+    const month = `${year}-${String(m).padStart(2, '0')}`;
+    if (`${month}-01` > until) break;
+    n += countNoSpend(month, spentDates, activity, until);
+  }
+  return n;
+}
+
+const yearOf = (today: string): number => Number(today.slice(0, 4));
+
+/** The latest year with a review: this year from Dec 1 ("so far"), otherwise last year. */
+export const latestReviewYear = (today: string): number => (today.slice(5, 7) === '12' ? yearOf(today) : yearOf(today) - 1);
+
+/** The year for ?year=: a whole number from 1970 to the latest one; otherwise the latest. */
+export function reviewYearOr(v: unknown, today: string): number {
+  const latest = latestReviewYear(today);
+  if (typeof v !== 'string' || !/^\d{4}$/.test(v)) return latest;
+  const y = Number(v);
+  return y >= 1970 && y <= latest ? y : latest;
+}
+
+/** Home offers the year in review from Dec 26 to Jan 31: the year ending, then the year just ended. */
+export function yearBannerYear(today: string): number | null {
+  const md = today.slice(5);
+  if (md >= '12-26') return yearOf(today);
+  if (md.startsWith('01-')) return yearOf(today) - 1;
+  return null;
 }

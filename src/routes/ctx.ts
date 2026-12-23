@@ -92,7 +92,8 @@ export function renderSheet(
   if (isHtmx(req)) {
     res.render(`partials/${partial}`, locals);
   } else {
-    res.render('sheet-page', { ...locals, partial, title: locals['title'] ?? 'Money' });
+    // the page has the tab bar: a sheet that names no tab gets More's
+    res.render('sheet-page', { tab: 'more', ...locals, partial, title: locals['title'] ?? 'Money' });
   }
 }
 

@@ -1,16 +1,38 @@
+import { randomBytes } from 'node:crypto';
 import type { Db } from './index.js';
 import { MAX_CENTS } from '../money.js';
-import { isDate, isMonth, lastMonths, monthEnd, monthStart, nextDay, nextMonth, prevMonth, type Month } from '../months.js';
+import { isDate, isMonth, lastMonths, monthEnd, monthRange, monthStart, nextDay, nextMonth, prevMonth, shiftDay, type Month } from '../months.js';
 import { CADENCES, catchUp, dueDates, type Cadence, type PostResult } from '../recurring.js';
-import { earnedCodes, isMilestone, sortMilestones, type BadgeFacts, type BadgeNames } from '../habits.js';
+import {
+  CHALLENGE_KINDS,
+  MAX_ACTIVE_CHALLENGES,
+  challengeProgress,
+  challengeTargetOk,
+  challengeTitle,
+  challengeWindow,
+  daysLeftInWeek,
+  earnedCodes,
+  isMilestone,
+  sortMilestones,
+  streakInfo,
+  weekEndOf,
+  weekStartOf,
+  type BadgeFacts,
+  type BadgeNames,
+  type ChallengeKind,
+  type ChallengeProgress,
+  type YearMonth,
+} from '../habits.js';
 import {
   dailyAllowance,
   debtPlan,
+  rolloverMonths,
   monthlyInterest,
   savingsInterest,
   payoffProgress,
   saveProgress,
   type Allowance,
+  type BudgetMonth,
   type DebtPlan,
   type GoalProgress,
 } from '../plan.js';
@@ -36,6 +58,8 @@ export interface Entry {
   categoryColor: string;
   /** The repeating rule that posted it, or null when the person entered it. */
   recurringId: number | null;
+  /** Shared by the parts of one split (one purchase over several categories); null otherwise. */
+  splitId: string | null;
 }
 
 export interface NewEntry {
@@ -60,7 +84,55 @@ export interface UndoEntry {
   accountId: number | null;
   note: string;
   recurringId: number | null;
+  /** The split it was part of (left out by Undo tokens made before splits existed). */
+  splitId?: string | null;
 }
+
+/** 2–6 parts of one purchase, same date and note, one category each (all of one kind). */
+export interface NewSplit {
+  date: string;
+  note: string;
+  parts: Array<{ categoryId: number; amountCents: number }>;
+}
+
+export const MIN_SPLIT_PARTS = 2;
+export const MAX_SPLIT_PARTS = 6;
+const SPLIT_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** Search and filters on the Entries page. Empty text / null / [] = no filter on that. */
+export interface EntrySearch {
+  text: string;
+  kind: Kind | null;
+  categoryIds: number[];
+  minCents: number | null;
+  maxCents: number | null;
+  /** Inclusive 'YYYY-MM-DD' bounds. */
+  from: string | null;
+  to: string | null;
+}
+
+export interface SearchSummary {
+  count: number;
+  spentCents: number;
+  incomeCents: number;
+}
+
+/** A LIKE pattern matching `text` anywhere, with % _ and \ taken literally (ESCAPE '\'). */
+export const likeContains = (text: string): string => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+/**
+ * The search filters, all bound as parameters (@uid, @kind, …): a filter left at NULL matches
+ * everything. Categories come as a JSON array of ids (json_each), the text as a LIKE pattern.
+ */
+const SEARCH_WHERE = `
+  WHERE e.user_id = @uid AND e.kind IN ('expense','income')
+    AND (@kind IS NULL OR e.kind = @kind)
+    AND (@cats IS NULL OR e.category_id IN (SELECT value FROM json_each(@cats)))
+    AND (@min IS NULL OR e.amount_cents >= @min)
+    AND (@max IS NULL OR e.amount_cents <= @max)
+    AND (@dfrom IS NULL OR e.date >= @dfrom)
+    AND (@dto IS NULL OR e.date <= @dto)
+    AND (@like IS NULL OR e.note LIKE @like ESCAPE '\\' OR c.name LIKE @like ESCAPE '\\')`;
 
 /** A combo the person enters often (one tap fills the form). */
 export interface Favorite {
@@ -100,10 +172,25 @@ export interface BudgetRow {
   color: string;
   archived: boolean;
   spentCents: number;
+  /** The limit in force this month (set this month or carried forward from an earlier one); null = none. */
   limitCents: number | null;
-  /** spent / limit, or null when no limit is set. */
+  /** The first month this value has been in force (rows repeating it don't count); null when there's no limit. */
+  limitFrom: Month | null;
+  /** Left over from last month and added on (rollover); 0 when off or nothing was left. */
+  carryCents: number;
+  /** limit + carry; null when there's no limit. Status and ratio are worked out from this. */
+  availableCents: number | null;
+  /** Rollover is on from this month (null = off). */
+  rolloverFrom: Month | null;
+  /** spent / available, or null when no limit is set. */
   ratio: number | null;
   status: BudgetStatus;
+}
+
+/** One expense category's budget months (see `budgetMonths` in createRepo). */
+interface BudgetCategoryMonths {
+  rolloverFrom: Month | null;
+  months: Array<BudgetMonth & { limitFrom: Month | null }>;
 }
 
 /** Green below 80 %, amber 80–100 %, red above 100 %. */
@@ -153,6 +240,7 @@ interface EntryRow {
   category_kind: Kind;
   category_color: string;
   recurring_id: number | null;
+  split_id: string | null;
 }
 const toEntry = (r: EntryRow): Entry => ({
   id: r.id,
@@ -164,6 +252,7 @@ const toEntry = (r: EntryRow): Entry => ({
   categoryKind: r.category_kind,
   categoryColor: r.category_color,
   recurringId: r.recurring_id,
+  splitId: r.split_id,
 });
 
 /**
@@ -171,7 +260,7 @@ const toEntry = (r: EntryRow): Entry => ({
  * itself (one rule everywhere); the category is joined only for its name and colour.
  */
 const ENTRY_SELECT = `
-  SELECT e.id, e.date, e.amount_cents, e.category_id, e.note, e.recurring_id,
+  SELECT e.id, e.date, e.amount_cents, e.category_id, e.note, e.recurring_id, e.split_id,
          c.name AS category_name, e.kind AS category_kind, c.color AS category_color
   FROM entries e JOIN categories c ON c.id = e.category_id`;
 /** Payments, moves, balance fixes and interest are never spending or income. */
@@ -232,13 +321,126 @@ function forgetBadges(db: Db, userId: number, prefix: string): void {
 }
 
 /**
+ * Activity days of one person from `from` to `upTo` (both inclusive), oldest first: days with an
+ * entry they made themselves (spending, income, money added to or taken out of savings; repeating
+ * entries don't count), and "Nothing spent today" check-ins. Shared by the person's own repo and
+ * the streak board (which only ever returns the streak numbers).
+ */
+function activityDatesOf(db: Db, userId: number, upTo: string, from = '0000-00-00'): string[] {
+  return db.prepare(
+    `SELECT date FROM entries
+     WHERE user_id = ? AND kind IN ('expense','income','deposit','withdrawal') AND recurring_id IS NULL AND date >= ? AND date <= ?
+     UNION
+     SELECT date FROM checkins WHERE user_id = ? AND date >= ? AND date <= ?
+     ORDER BY date`,
+  ).pluck().all(userId, from, upTo, userId, from, upTo) as string[];
+}
+
+/**
+ * The one place budgets are read. For each of this person's expense categories (archived ones
+ * too), every month from `from` to `to`: the limit in force (the budgets row with the greatest
+ * month ≤ that month; a NULL row means none from then on), what was spent, and the rollover
+ * carry and available amount (src/plan.ts). With rollover on, months back to `rollover_from`
+ * are read too so the carry is right; only `from`..`to` are returned.
+ */
+function readBudgetMonths(db: Db, userId: number, from: Month, to: Month): Map<number, BudgetCategoryMonths> {
+  const out = new Map<number, BudgetCategoryMonths>();
+  if (from > to) return out;
+  const cats = db.prepare(
+    "SELECT id, rollover_from AS rolloverFrom FROM categories WHERE user_id = ? AND kind = 'expense'",
+  ).all(userId) as Array<{ id: number; rolloverFrom: Month | null }>;
+  if (cats.length === 0) return out;
+  const startOf = (c: { rolloverFrom: Month | null }): Month =>
+    c.rolloverFrom !== null && c.rolloverFrom < from ? c.rolloverFrom : from;
+  const start = cats.reduce((m, c) => (startOf(c) < m ? startOf(c) : m), from);
+  const rows = db.prepare(
+    `SELECT b.category_id AS categoryId, b.month, b.limit_cents AS limitCents
+     FROM budgets b JOIN categories c ON c.id = b.category_id
+     WHERE c.user_id = ? AND c.kind = 'expense' AND b.month <= ?
+     ORDER BY b.category_id, b.month`,
+  ).all(userId, to) as Array<{ categoryId: number; month: Month; limitCents: number | null }>;
+  const spent = db.prepare(
+    `SELECT category_id AS categoryId, substr(date, 1, 7) AS month, SUM(amount_cents) AS cents
+     FROM entries WHERE user_id = ? AND kind = 'expense' AND date >= ? AND date < ?
+     GROUP BY category_id, substr(date, 1, 7)`,
+  ).all(userId, monthStart(start), monthEnd(to)) as Array<{ categoryId: number; month: Month; cents: number }>;
+  const spentOf = new Map(spent.map((r) => [`${r.categoryId}:${r.month}`, r.cents]));
+  const rowsOf = new Map<number, typeof rows>();
+  for (const r of rows) {
+    const list = rowsOf.get(r.categoryId);
+    if (list) list.push(r);
+    else rowsOf.set(r.categoryId, [r]);
+  }
+  for (const c of cats) {
+    const list = rowsOf.get(c.id) ?? [];
+    let i = -1; // the last row at or before the month being filled in
+    let runFrom: Month | null = null; // the first month of the run of rows with the current value
+    const months = monthRange(startOf(c), to).map((month) => {
+      while (i + 1 < list.length && (list[i + 1] as (typeof list)[number]).month <= month) {
+        i++;
+        const next = list[i] as (typeof list)[number];
+        // a row that repeats the value before it (e.g. one copied from last month) doesn't start a new run
+        if (i === 0 || (list[i - 1] as (typeof list)[number]).limitCents !== next.limitCents) runFrom = next.month;
+      }
+      const row = i >= 0 ? list[i] : undefined;
+      const limitCents = row?.limitCents ?? null;
+      return { month, limitCents, spentCents: spentOf.get(`${c.id}:${month}`) ?? 0, limitFrom: limitCents === null ? null : runFrom };
+    });
+    const rolled = rolloverMonths(months, c.rolloverFrom);
+    out.set(c.id, {
+      rolloverFrom: c.rolloverFrom,
+      months: rolled.map((m, k) => ({ ...m, limitFrom: (months[k] as (typeof months)[number]).limitFrom })).filter((m) => m.month >= from),
+    });
+  }
+  return out;
+}
+
+/** What's available in `month` summed over the categories with a limit (0 = no budgets). */
+function monthBudgetOf(db: Db, userId: number, month: Month): number {
+  let n = 0;
+  for (const b of readBudgetMonths(db, userId, month, month).values()) n += b.months[0]?.availableCents ?? 0;
+  return n;
+}
+
+/**
+ * The one daily-amount rule (Home card and todaySummary): the month budget is what's available
+ * (limit + rollover) summed over the categories with a limit this month, and only spending in
+ * those categories counts against it. Spending in categories without a limit is left out.
+ */
+function budgetedAllowance(db: Db, userId: number, today: string): DailyAmount {
+  const month = today.slice(0, 7);
+  let monthBudget = 0;
+  const budgeted = new Set<number>();
+  for (const [categoryId, b] of readBudgetMonths(db, userId, month, month)) {
+    const available = b.months[0]?.availableCents ?? null;
+    if (available === null) continue;
+    monthBudget += available;
+    budgeted.add(categoryId);
+  }
+  const rows = db.prepare(
+    `SELECT category_id AS categoryId,
+            SUM(CASE WHEN date < ? THEN amount_cents ELSE 0 END) AS beforeCents,
+            SUM(CASE WHEN date = ? THEN amount_cents ELSE 0 END) AS todayCents
+     FROM entries WHERE user_id = ? AND kind = 'expense' AND date >= ? AND date <= ?
+     GROUP BY category_id`,
+  ).all(today, today, userId, monthStart(month), today) as Array<{ categoryId: number; beforeCents: number; todayCents: number }>;
+  let spentBefore = 0;
+  let spentToday = 0;
+  for (const r of rows) {
+    if (!budgeted.has(r.categoryId)) continue;
+    spentBefore += r.beforeCents;
+    spentToday += r.todayCents;
+  }
+  return { ...dailyAllowance(monthBudget, spentBefore, spentToday, today), spentTodayCents: spentToday };
+}
+
+/**
  * Everything one person sees: their categories, entries, budgets and totals. Every query is
  * limited to `userId`, so one account can never read or change another's data. `userId` may be
  * a function (read per call) so the app can hand out one repo bound to "whoever is signed in".
  */
 export function createRepo(db: Db, userId: number | (() => number)) {
   const uid = typeof userId === 'number' ? (): number => userId : userId;
-  const ownCategory = 'SELECT id FROM categories WHERE user_id = ?';
   const ownCategoryKind = (id: number): Kind | undefined =>
     (db.prepare('SELECT kind FROM categories WHERE id = ? AND user_id = ?').get(id, uid()) as { kind: Kind } | undefined)?.kind;
   /**
@@ -254,6 +456,16 @@ export function createRepo(db: Db, userId: number | (() => number)) {
     return isCash(a.kind) || (a.kind === 'card' && kind === 'expense');
   };
   const money = moneyMethods(db, uid);
+  const searchParams = (f: EntrySearch): Record<string, unknown> => ({
+    uid: uid(),
+    kind: f.kind,
+    cats: f.categoryIds.length ? JSON.stringify(f.categoryIds) : null,
+    min: f.minCents,
+    max: f.maxCents,
+    dfrom: f.from,
+    dto: f.to,
+    like: f.text ? likeContains(f.text) : null,
+  });
 
   // ---- repeating rules ----
   const RULE_SELECT = `
@@ -290,21 +502,63 @@ export function createRepo(db: Db, userId: number | (() => number)) {
   };
 
   /** See the repo method of the same name. */
-  const activityDates = (upTo: string): string[] =>
-    (db.prepare(
-      `SELECT date FROM entries
-       WHERE user_id = ? AND kind IN ('expense','income','deposit','withdrawal') AND recurring_id IS NULL AND date <= ?
-       UNION
-       SELECT date FROM checkins WHERE user_id = ? AND date <= ?
-       ORDER BY date`,
-    ).all(uid(), upTo, uid(), upTo) as Array<{ date: string }>).map((r) => r.date);
+  const activityDates = (upTo: string): string[] => activityDatesOf(db, uid(), upTo);
   const spentDates = (from: string, to: string): string[] =>
     (db.prepare(
       "SELECT DISTINCT date FROM entries WHERE user_id = ? AND kind = 'expense' AND date >= ? AND date <= ? ORDER BY date",
     ).all(uid(), from, to) as Array<{ date: string }>).map((r) => r.date);
 
+  const budgetMonths = (from: Month, to: Month): Map<number, BudgetCategoryMonths> => readBudgetMonths(db, uid(), from, to);
+  /** The limit in force for a category in `month` (null = none). */
+  const limitIn = (categoryId: number, month: Month): number | null =>
+    budgetMonths(month, month).get(categoryId)?.months[0]?.limitCents ?? null;
+
+  // ---- weekly challenges ----
+  const CHALLENGE_SELECT = `
+    SELECT ch.id, ch.kind, ch.category_id AS categoryId, c.name AS categoryName, ch.target,
+           ch.week_start AS weekStart, ch.start_date AS startDate, ch.status
+    FROM challenges ch
+    LEFT JOIN categories c ON c.id = ch.category_id AND c.user_id = ch.user_id`;
+  /** What a challenge's days hold: from its start to Sunday, nothing after `today`. */
+  const challengeFacts = (c: ChallengeRow, today: string): ChallengeProgress => {
+    const { from, to } = challengeWindow(c);
+    const last = to < today ? to : today;
+    const categorySpentCents = c.categoryId === null || last < from ? 0 : sumOf(db.prepare(
+      `SELECT SUM(amount_cents) AS n FROM entries
+       WHERE user_id = ? AND kind = 'expense' AND category_id = ? AND date >= ? AND date <= ?`,
+    ).get(uid(), c.categoryId, from, last));
+    return challengeProgress(c, {
+      categorySpentCents,
+      spentDates: new Set(last < from ? [] : spentDates(from, last)),
+      activity: new Set(last < from ? [] : activityDatesOf(db, uid(), last, from)),
+    }, today);
+  };
+  /**
+   * Decide every active challenge whose Sunday is before `today`: won or lost. A win earns the
+   * badge 'challenge-<id>' (dated that Sunday). Idempotent: a decided challenge is never looked at
+   * again. Returns the new badge codes.
+   */
+  const settleChallenges = (today: string): string[] =>
+    db.transaction((): string[] => {
+      const due = db.prepare(
+        `${CHALLENGE_SELECT} WHERE ch.user_id = ? AND ch.status = 'active' AND date(ch.week_start, '+6 days') < ? ORDER BY ch.id`,
+      ).all(uid(), today) as ChallengeRow[];
+      const codes: string[] = [];
+      for (const c of due) {
+        const won = challengeFacts(c, today).state === 'won';
+        db.prepare("UPDATE challenges SET status = ? WHERE id = ? AND user_id = ? AND status = 'active'")
+          .run(won ? 'won' : 'lost', c.id, uid());
+        // earned on its Sunday (the day it was won), so it belongs to that week's year
+        if (won && db.prepare('INSERT OR IGNORE INTO badges (user_id, code, earned_on) VALUES (?, ?, ?)')
+          .run(uid(), `challenge-${c.id}`, weekEndOf(c.weekStart)).changes > 0) codes.push(`challenge-${c.id}`);
+      }
+      return codes;
+    })();
+  const toChallenge = (c: ChallengeRow, today: string): Challenge => ({ ...c, progress: challengeFacts(c, today) });
+
   return {
     ...money,
+    ...importMethods(db, uid),
     // ---- categories ----
     listCategories(opts: { kind?: Kind; includeArchived?: boolean } = {}): Category[] {
       const where: string[] = ['user_id = ?'];
@@ -356,9 +610,18 @@ export function createRepo(db: Db, userId: number | (() => number)) {
       }
     },
 
-    setArchived(id: number, archived: boolean): boolean {
-      return db.prepare('UPDATE categories SET archived = ? WHERE id = ? AND user_id = ?')
-        .run(archived ? 1 : 0, id, uid()).changes > 0;
+    /**
+     * Hide or show a category. Archiving with `endBudgetsFrom` also ends an expense category's
+     * standing limit from that month on (it would otherwise carry forward for ever); earlier
+     * months keep theirs. Restoring doesn't bring the limit back.
+     */
+    setArchived(id: number, archived: boolean, endBudgetsFrom?: Month): boolean {
+      return db.transaction(() => {
+        const ok = db.prepare('UPDATE categories SET archived = ? WHERE id = ? AND user_id = ?')
+          .run(archived ? 1 : 0, id, uid()).changes > 0;
+        if (ok && archived && endBudgetsFrom !== undefined && ownCategoryKind(id) === 'expense') this.endBudget(id, endBudgetsFrom);
+        return ok;
+      })();
     },
 
     /** Refuses when entries exist — archive instead. */
@@ -400,6 +663,57 @@ export function createRepo(db: Db, userId: number | (() => number)) {
       return r && toEntry(r);
     },
 
+    /**
+     * One purchase over several categories: one entry per part, same date and note, sharing a
+     * new random split_id, in one transaction. Throws on anything the route should have caught
+     * (2–6 parts, amounts, all categories this person's and of one kind).
+     */
+    createSplit(s: NewSplit): { splitId: string; ids: number[] } {
+      if (s.parts.length < MIN_SPLIT_PARTS || s.parts.length > MAX_SPLIT_PARTS) throw new Error('a split has 2 to 6 parts');
+      if (!isDate(s.date) || s.note.length > 200 || !s.parts.every((p) => amountOk(p.amountCents))) throw new Error('invalid split');
+      const splitId = randomBytes(12).toString('base64url');
+      return db.transaction(() => {
+        const kinds = new Set(s.parts.map((p) => ownCategoryKind(p.categoryId)));
+        const [kind] = [...kinds];
+        if (kinds.size !== 1 || !kind) throw new Error('split categories not found or of mixed kinds');
+        const insert = db.prepare(
+          `INSERT INTO entries (user_id, kind, date, amount_cents, category_id, account_id, note, split_id)
+           VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`,
+        );
+        const ids = s.parts.map((p) => Number(insert.run(uid(), kind, s.date, p.amountCents, p.categoryId, s.note, splitId).lastInsertRowid));
+        return { splitId, ids };
+      })();
+    },
+
+    /** The parts of a split still there, and what they add up to (undefined: none of this person's). */
+    splitTotal(splitId: string): { parts: number; totalCents: number } | undefined {
+      const r = db.prepare(
+        `SELECT COUNT(*) AS parts, COALESCE(SUM(amount_cents), 0) AS totalCents FROM entries
+         WHERE user_id = ? AND split_id = ? AND kind IN ('expense','income')`,
+      ).get(uid(), splitId) as { parts: number; totalCents: number };
+      return r.parts > 0 ? r : undefined;
+    },
+
+    /** Entries matching the search, newest first; `limit` from `offset`. */
+    searchEntries(f: EntrySearch, limit: number, offset = 0): Entry[] {
+      return (db.prepare(`${ENTRY_SELECT} ${SEARCH_WHERE} ORDER BY e.date DESC, e.id DESC LIMIT @limit OFFSET @offset`)
+        .all({ ...searchParams(f), limit, offset }) as EntryRow[]).map(toEntry);
+    },
+
+    /** How many entries match, and their spending and income totals. */
+    searchSummary(f: EntrySearch): SearchSummary {
+      const rows = db.prepare(
+        `SELECT e.kind AS kind, COUNT(*) AS n, COALESCE(SUM(e.amount_cents), 0) AS cents
+         FROM entries e JOIN categories c ON c.id = e.category_id ${SEARCH_WHERE} GROUP BY e.kind`,
+      ).all(searchParams(f)) as Array<{ kind: Kind; n: number; cents: number }>;
+      const of = (k: Kind) => rows.find((r) => r.kind === k);
+      return {
+        count: rows.reduce((n, r) => n + r.n, 0),
+        spentCents: of('expense')?.cents ?? 0,
+        incomeCents: of('income')?.cents ?? 0,
+      };
+    },
+
     /** Spending or income only; the kind follows the (new) category. False if not allowed. */
     updateEntry(id: number, e: NewEntry): boolean {
       return db.transaction(() => {
@@ -431,7 +745,7 @@ export function createRepo(db: Db, userId: number | (() => number)) {
       return db.transaction((): UndoEntry | undefined => {
         const r = db.prepare(
           `SELECT id, kind, date, amount_cents AS amountCents, category_id AS categoryId, account_id AS accountId,
-                  note, recurring_id AS recurringId
+                  note, recurring_id AS recurringId, split_id AS splitId
            FROM entries WHERE id = ? AND user_id = ? AND kind IN ('expense','income')`,
         ).get(id, uid()) as UndoEntry | undefined;
         if (!r) return undefined;
@@ -452,6 +766,8 @@ export function createRepo(db: Db, userId: number | (() => number)) {
       if (!Number.isInteger(e.id) || e.id <= 0 || !isDate(e.date) || !amountOk(e.amountCents) || e.note.length > 200) return false;
       if (e.kind !== 'expense' && e.kind !== 'income') return false;
       if (!/^[A-Za-z0-9_-]{16,64}$/.test(nonce)) return false;
+      const splitId = e.splitId ?? null;
+      if (splitId !== null && !SPLIT_ID.test(splitId)) return false;
       return db.transaction((): boolean => {
         if (ownCategoryKind(e.categoryId) !== e.kind) return false;
         if (!accountTakes(e.accountId, e.kind, e.accountId)) return false;
@@ -464,9 +780,9 @@ export function createRepo(db: Db, userId: number | (() => number)) {
           ? e.recurringId : null;
         const free = db.prepare('SELECT 1 FROM entries WHERE id = ?').get(e.id) === undefined;
         db.prepare(
-          `INSERT INTO entries (id, user_id, kind, date, amount_cents, category_id, account_id, note, recurring_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(free ? e.id : null, uid(), e.kind, e.date, e.amountCents, e.categoryId, e.accountId, e.note, ruleId);
+          `INSERT INTO entries (id, user_id, kind, date, amount_cents, category_id, account_id, note, recurring_id, split_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(free ? e.id : null, uid(), e.kind, e.date, e.amountCents, e.categoryId, e.accountId, e.note, ruleId, splitId);
         return true;
       })();
     },
@@ -493,7 +809,8 @@ export function createRepo(db: Db, userId: number | (() => number)) {
         `SELECT e.kind, e.category_id AS categoryId, c.name AS categoryName, e.amount_cents AS amountCents,
                 MAX(e.note) AS note, COUNT(*) AS uses
          FROM entries e JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
-         WHERE e.user_id = ? AND ${SPEND_OR_INCOME} AND e.recurring_id IS NULL AND e.date >= ? AND c.archived = 0
+         WHERE e.user_id = ? AND ${SPEND_OR_INCOME} AND e.recurring_id IS NULL AND e.split_id IS NULL
+           AND e.date >= ? AND c.archived = 0
          GROUP BY e.kind, e.category_id, e.amount_cents, lower(trim(e.note))
          HAVING COUNT(*) >= ?
          ORDER BY uses DESC, MAX(e.id) DESC
@@ -509,7 +826,7 @@ export function createRepo(db: Db, userId: number | (() => number)) {
       const rows = db.prepare(
         `SELECT trim(e.note) AS note, e.kind, e.category_id AS categoryId, c.archived
          FROM entries e JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
-         WHERE e.user_id = ? AND ${SPEND_OR_INCOME} AND trim(e.note) <> ''
+         WHERE e.user_id = ? AND ${SPEND_OR_INCOME} AND e.split_id IS NULL AND trim(e.note) <> ''
          ORDER BY e.id DESC LIMIT 2000`,
       ).all(uid()) as Array<{ note: string; kind: Kind; categoryId: number; archived: number }>;
       const byNote = new Map<string, NoteMemory & { seen: Set<Kind> }>();
@@ -594,59 +911,90 @@ export function createRepo(db: Db, userId: number | (() => number)) {
     },
 
     // ---- budgets ----
-    setBudget(categoryId: number, month: Month, limitCents: number): void {
-      db.prepare(
-        `INSERT INTO budgets (category_id, month, limit_cents)
-         SELECT id, ?, ? FROM categories WHERE id = ? AND user_id = ?
-         ON CONFLICT (category_id, month) DO UPDATE SET limit_cents = excluded.limit_cents`,
-      ).run(month, limitCents, categoryId, uid());
+    /**
+     * A limit for an expense category from `month` on (until a later month has its own);
+     * null = no limit from `month` on (earlier months keep theirs). A value equal to what's
+     * already in force from before `month` removes `month`'s row instead of repeating it.
+     * False if the category isn't this person's expense category.
+     */
+    setBudget(categoryId: number, month: Month, limitCents: number | null): boolean {
+      return db.transaction(() => {
+        if (ownCategoryKind(categoryId) !== 'expense' || !isMonth(month)) return false;
+        if (limitCents === limitIn(categoryId, prevMonth(month))) {
+          db.prepare('DELETE FROM budgets WHERE category_id = ? AND month = ?').run(categoryId, month);
+        } else {
+          db.prepare(
+            `INSERT INTO budgets (category_id, month, limit_cents) VALUES (?, ?, ?)
+             ON CONFLICT (category_id, month) DO UPDATE SET limit_cents = excluded.limit_cents`,
+          ).run(categoryId, month, limitCents);
+        }
+        return true;
+      })();
     },
 
-    clearBudget(categoryId: number, month: Month): void {
-      db.prepare(`DELETE FROM budgets WHERE category_id = ? AND month = ? AND category_id IN (${ownCategory})`)
-        .run(categoryId, month, uid());
+    /** "Remove limit": no limit from `month` on. */
+    clearBudget(categoryId: number, month: Month): boolean {
+      return this.setBudget(categoryId, month, null);
+    },
+
+    /**
+     * No limit from `month` on, whatever was set for later months (a category being archived).
+     * Earlier months keep theirs.
+     */
+    endBudget(categoryId: number, month: Month): boolean {
+      return db.transaction(() => {
+        if (ownCategoryKind(categoryId) !== 'expense' || !isMonth(month)) return false;
+        db.prepare('DELETE FROM budgets WHERE category_id = ? AND month > ?').run(categoryId, month);
+        return this.setBudget(categoryId, month, null);
+      })();
+    },
+
+    /**
+     * Rollover for an expense category: on from `month` (an earlier start is kept, so turning it
+     * on again doesn't restart the chain), or off (null). False if the category isn't this
+     * person's expense category.
+     */
+    setRollover(categoryId: number, month: Month | null): boolean {
+      if (month !== null && !isMonth(month)) return false;
+      return db.prepare(
+        `UPDATE categories
+         SET rollover_from = CASE WHEN @month IS NULL THEN NULL
+                                  WHEN rollover_from IS NOT NULL AND rollover_from <= @month THEN rollover_from
+                                  ELSE @month END
+         WHERE id = @id AND user_id = @user AND kind = 'expense'`,
+      ).run({ month, id: categoryId, user: uid() }).changes > 0;
     },
 
     /** Expense categories for the month; archived ones only if they have spending or a limit. */
     budgetProgress(month: Month): BudgetRow[] {
-      const rows = db
-        .prepare(
-          `SELECT c.id AS categoryId, c.name, c.color, c.archived,
-             COALESCE((SELECT SUM(e.amount_cents) FROM entries e
-                       WHERE e.category_id = c.id AND e.date >= ? AND e.date < ?), 0) AS spentCents,
-             (SELECT b.limit_cents FROM budgets b
-              WHERE b.category_id = c.id AND b.month = ?) AS limitCents
-           FROM categories c WHERE c.user_id = ? AND c.kind = 'expense'
-           ORDER BY c.name COLLATE NOCASE`,
-        )
-        .all(monthStart(month), monthEnd(month), month, uid()) as Array<{
-        categoryId: number;
-        name: string;
-        color: string;
-        archived: number;
-        spentCents: number;
-        limitCents: number | null;
-      }>;
-      return rows
-        .filter((r) => r.archived === 0 || r.spentCents > 0 || r.limitCents !== null)
-        .map((r) => ({
-          ...r,
-          archived: r.archived === 1,
-          ratio: r.limitCents === null ? null : r.spentCents / r.limitCents,
-          status: budgetStatus(r.spentCents, r.limitCents),
-        }));
+      const cats = db.prepare(
+        `SELECT id AS categoryId, name, color, archived FROM categories
+         WHERE user_id = ? AND kind = 'expense' ORDER BY name COLLATE NOCASE`,
+      ).all(uid()) as Array<{ categoryId: number; name: string; color: string; archived: number }>;
+      const budgets = budgetMonths(month, month);
+      return cats.flatMap((c) => {
+        const b = budgets.get(c.categoryId);
+        const m = b?.months[0];
+        if (!b || !m) return [];
+        if (c.archived === 1 && m.spentCents === 0 && m.limitCents === null) return [];
+        return [{
+          ...c,
+          archived: c.archived === 1,
+          spentCents: m.spentCents,
+          limitCents: m.limitCents,
+          limitFrom: m.limitFrom,
+          carryCents: m.carryCents,
+          availableCents: m.availableCents,
+          rolloverFrom: b.rolloverFrom,
+          ratio: m.availableCents === null ? null : m.spentCents / m.availableCents,
+          status: budgetStatus(m.spentCents, m.availableCents),
+        }];
+      });
     },
 
-    /** Copy last month's limits into `month` where none exist yet. Returns rows added. */
-    copyBudgetsFromPrevious(month: Month): number {
-      return db
-        .prepare(
-          `INSERT OR IGNORE INTO budgets (category_id, month, limit_cents)
-           SELECT b.category_id, ?, b.limit_cents
-           FROM budgets b JOIN categories c ON c.id = b.category_id
-           WHERE b.month = ? AND c.user_id = ? AND c.kind = 'expense' AND c.archived = 0`,
-        )
-        .run(month, prevMonth(month), uid()).changes;
+    /** Sum of what's available this month over the categories with a limit (0 = no budgets). */
+    monthBudgetCents(month: Month): number {
+      return monthBudgetOf(db, uid(), month);
     },
 
     // ---- habits: activity, check-ins, badges ----
@@ -701,6 +1049,8 @@ export function createRepo(db: Db, userId: number | (() => number)) {
           `SELECT g.id, g.name FROM household_goals g
            JOIN household_members m ON m.goal_id = g.id WHERE m.user_id = ?`,
         ),
+        challenges: new Map((db.prepare(`${CHALLENGE_SELECT} WHERE ch.user_id = ?`).all(uid()) as ChallengeRow[])
+          .map((c) => [c.id, challengeTitle(c)])),
       };
     },
 
@@ -713,14 +1063,19 @@ export function createRepo(db: Db, userId: number | (() => number)) {
       const activity = activityDates(today);
       const first = activity[0];
       const hasEntry = db.prepare('SELECT EXISTS (SELECT 1 FROM entries WHERE user_id = ?)').pluck().get(uid()) === 1;
-      const budgets = db.prepare(
-        `SELECT b.month, b.category_id AS categoryId, b.limit_cents AS limitCents,
-                COALESCE((SELECT SUM(e.amount_cents) FROM entries e
-                          WHERE e.user_id = c.user_id AND e.category_id = c.id AND e.kind = 'expense'
-                            AND e.date >= b.month || '-01' AND e.date < date(b.month || '-01', '+1 month')), 0) AS spentCents
-         FROM budgets b JOIN categories c ON c.id = b.category_id
-         WHERE c.user_id = ? AND c.kind = 'expense' AND b.month < ?`,
-      ).all(uid(), thisMonth) as BadgeFacts['budgets'];
+      // every past month with a limit in force (carried forward too), measured against what was available
+      const firstBudget = db.prepare(
+        `SELECT MIN(b.month) FROM budgets b JOIN categories c ON c.id = b.category_id
+         WHERE c.user_id = ? AND c.kind = 'expense'`,
+      ).pluck().get(uid()) as Month | null;
+      const budgets: BadgeFacts['budgets'] = [];
+      if (firstBudget !== null && firstBudget < thisMonth) {
+        for (const [categoryId, b] of budgetMonths(firstBudget, prevMonth(thisMonth))) {
+          for (const m of b.months) {
+            if (m.availableCents !== null) budgets.push({ month: m.month, categoryId, limitCents: m.availableCents, spentCents: m.spentCents });
+          }
+        }
+      }
       const goals = money.listGoals(today)
         .filter((g) => g.kind === 'save')
         .map((g) => ({ id: g.id, pct: g.progress.pct }));
@@ -736,7 +1091,8 @@ export function createRepo(db: Db, userId: number | (() => number)) {
         household,
       });
       const ins = db.prepare('INSERT OR IGNORE INTO badges (user_id, code, earned_on) VALUES (?, ?, ?)');
-      return db.transaction(() => codes.filter((c) => ins.run(uid(), c, today).changes > 0))();
+      const won = settleChallenges(today);
+      return [...db.transaction(() => codes.filter((c) => ins.run(uid(), c, today).changes > 0))(), ...won];
     },
 
     /** Goal milestones (own and shared) not celebrated yet; they're marked seen as they're returned. */
@@ -762,6 +1118,127 @@ export function createRepo(db: Db, userId: number | (() => number)) {
     /** Note `key` once for this person. True if it's new. */
     mark(key: string): boolean {
       return db.prepare('INSERT OR IGNORE INTO notify_log (user_id, key) VALUES (?, ?)').run(uid(), key).changes > 0;
+    },
+
+    // ---- weekly challenges ----
+    /**
+     * Start a challenge this week (the week of `today`), counting from `today`. Challenges whose
+     * week is over are decided first, so they don't hold a place. 'log_every_day' always covers
+     * every day left this week. At most MAX_ACTIVE_CHALLENGES active; the same challenge can't
+     * run twice in one week.
+     */
+    createChallenge(input: { kind: ChallengeKind; categoryId: number | null; target: number | null }, today: string): ChallengeResult {
+      if (!isDate(today) || !(CHALLENGE_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: 'invalid' };
+      const needsCategory = input.kind === 'no_category' || input.kind === 'under_amount';
+      if (needsCategory !== (input.categoryId !== null)) return { ok: false, error: 'invalid' };
+      const target = input.kind === 'log_every_day' ? daysLeftInWeek(today) : input.target;
+      if (!challengeTargetOk(input.kind, target, today)) return { ok: false, error: 'invalid' };
+      const weekStart = weekStartOf(today);
+      return db.transaction((): ChallengeResult => {
+        settleChallenges(today);
+        if (input.categoryId !== null) {
+          const c = db.prepare('SELECT kind, archived FROM categories WHERE id = ? AND user_id = ?')
+            .get(input.categoryId, uid()) as { kind: Kind; archived: number } | undefined;
+          if (!c || c.kind !== 'expense' || c.archived === 1) return { ok: false, error: 'not_found' };
+        }
+        const active = db.prepare("SELECT COUNT(*) FROM challenges WHERE user_id = ? AND status = 'active'").pluck().get(uid()) as number;
+        if (active >= MAX_ACTIVE_CHALLENGES) return { ok: false, error: 'too_many' };
+        const same = db.prepare(
+          `SELECT EXISTS (SELECT 1 FROM challenges WHERE user_id = ? AND status = 'active' AND kind = ?
+                          AND category_id IS ? AND week_start = ?)`,
+        ).pluck().get(uid(), input.kind, input.categoryId, weekStart) === 1;
+        if (same) return { ok: false, error: 'duplicate' };
+        const info = db.prepare(
+          'INSERT INTO challenges (user_id, kind, category_id, target, week_start, start_date) VALUES (?, ?, ?, ?, ?, ?)',
+        ).run(uid(), input.kind, input.categoryId, target, weekStart, today);
+        return { ok: true, id: Number(info.lastInsertRowid) };
+      })();
+    },
+
+    /** Stop an active challenge (it's kept as cancelled; no badge). False if it isn't this person's active one. */
+    cancelChallenge(id: number): boolean {
+      return db.prepare("UPDATE challenges SET status = 'cancelled' WHERE id = ? AND user_id = ? AND status = 'active'")
+        .run(id, uid()).changes > 0;
+    },
+
+    /** This person's challenge, with its progress as of `today`. */
+    getChallenge(id: number, today: string): Challenge | undefined {
+      const c = db.prepare(`${CHALLENGE_SELECT} WHERE ch.id = ? AND ch.user_id = ?`).get(id, uid()) as ChallengeRow | undefined;
+      return c && toChallenge(c, today);
+    },
+
+    /**
+     * Active challenges (oldest first) and the ones decided last week, with their progress as
+     * of `today`. Finished weeks are decided first.
+     */
+    weekChallenges(today: string): { active: Challenge[]; lastWeek: Challenge[] } {
+      settleChallenges(today);
+      const rows = db.prepare(
+        `${CHALLENGE_SELECT} WHERE ch.user_id = ? AND (ch.status = 'active' OR (ch.status IN ('won','lost') AND ch.week_start = ?))
+         ORDER BY ch.id`,
+      ).all(uid(), weekStartOf(shiftDay(today, -7))) as ChallengeRow[];
+      const all = rows.map((c) => toChallenge(c, today));
+      return { active: all.filter((c) => c.status === 'active'), lastWeek: all.filter((c) => c.status !== 'active') };
+    },
+
+    /** Challenges won whose week ended from `from` to `to` (dates, inclusive). */
+    challengesWonBetween(from: string, to: string): number {
+      return db.prepare(
+        `SELECT COUNT(*) FROM challenges WHERE user_id = ? AND status = 'won'
+         AND date(week_start, '+6 days') >= ? AND date(week_start, '+6 days') <= ?`,
+      ).pluck().get(uid(), from, to) as number;
+    },
+
+    // ---- streak board (opt-in) ----
+    /** Does this person show their streak on the household board? */
+    sharesStreak(): boolean {
+      return db.prepare('SELECT share_streak FROM users WHERE id = ?').pluck().get(uid()) === 1;
+    },
+
+    setShareStreak(on: boolean): void {
+      db.prepare('UPDATE users SET share_streak = ? WHERE id = ?').run(on ? 1 : 0, uid());
+    },
+
+    // ---- year in review ----
+    /** Every month of `year`: income, spending, saved (deposits − withdrawals) and entries logged. */
+    yearMonths(year: number): YearMonth[] {
+      const rows = db.prepare(
+        `SELECT substr(date, 1, 7) AS month, kind, SUM(amount_cents) AS cents, COUNT(*) AS n FROM entries
+         WHERE user_id = ? AND kind IN ('expense','income','deposit','withdrawal') AND date >= ? AND date < ?
+         GROUP BY month, kind`,
+      ).all(uid(), `${year}-01-01`, `${year + 1}-01-01`) as Array<{ month: Month; kind: string; cents: number; n: number }>;
+      return monthRange(`${year}-01`, `${year}-12`).map((month) => {
+        const of = (kind: string): { cents: number; n: number } => rows.find((r) => r.month === month && r.kind === kind) ?? { cents: 0, n: 0 };
+        const exp = of('expense');
+        const inc = of('income');
+        return {
+          month,
+          incomeCents: inc.cents,
+          spentCents: exp.cents,
+          savedCents: of('deposit').cents - of('withdrawal').cents,
+          entries: exp.n + inc.n,
+        };
+      });
+    },
+
+    /** Spending per category from `from` to `to` (dates, inclusive), biggest first. */
+    spendingByCategoryBetween(from: string, to: string, limit = 5): CategorySpend[] {
+      return db.prepare(
+        `SELECT c.id AS categoryId, c.name, c.color, SUM(e.amount_cents) AS cents
+         FROM entries e JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
+         WHERE e.user_id = ? AND e.kind = 'expense' AND e.date >= ? AND e.date <= ?
+         GROUP BY c.id ORDER BY cents DESC, c.name COLLATE NOCASE LIMIT ?`,
+      ).all(uid(), from, to, limit) as CategorySpend[];
+    },
+
+    /** The biggest single expense from `from` to `to` (dates, inclusive); the latest on a tie. */
+    biggestExpenseBetween(from: string, to: string): { date: string; amountCents: number; note: string; categoryName: string | null } | undefined {
+      return db.prepare(
+        `SELECT e.date, e.amount_cents AS amountCents, e.note, c.name AS categoryName FROM entries e
+         LEFT JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
+         WHERE e.user_id = ? AND e.kind = 'expense' AND e.date >= ? AND e.date <= ?
+         ORDER BY e.amount_cents DESC, e.date DESC, e.id DESC LIMIT 1`,
+      ).get(uid(), from, to) as { date: string; amountCents: number; note: string; categoryName: string | null } | undefined;
     },
 
     // ---- push notifications (this person's own devices and choices) ----
@@ -815,6 +1292,20 @@ export function createRepo(db: Db, userId: number | (() => number)) {
          LEFT JOIN accounts a ON a.id = e.account_id AND a.user_id = e.user_id
          WHERE e.user_id = ? AND e.recurring_id IS NOT NULL AND e.date = ? ORDER BY e.id`,
       ).all(uid(), date) as Array<{ amountCents: number; name: string }>;
+    },
+
+    /** Entries repeating rules made from `from` to `to` (inclusive), by date (Bills calendar). */
+    recurringPostedBetween(from: string, to: string): PostedRepeat[] {
+      return db.prepare(
+        `SELECT e.id, e.date, e.kind, e.amount_cents AS amountCents, e.category_id AS categoryId,
+                c.name AS categoryName, a.name AS accountName, e.note
+         FROM entries e
+         LEFT JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
+         LEFT JOIN accounts a ON a.id = e.account_id AND a.user_id = e.user_id
+         WHERE e.user_id = ? AND e.recurring_id IS NOT NULL AND e.kind IN ('expense','income','deposit')
+           AND e.date >= ? AND e.date <= ?
+         ORDER BY e.date, e.id`,
+      ).all(uid(), from, to) as PostedRepeat[];
     },
 
     // ---- repeating rules ----
@@ -1085,6 +1576,23 @@ export interface SavingsOverview {
   addedThisMonthCents: number;
 }
 
+/** The Home daily amount: the allowance, with spending today in budgeted categories only. */
+export interface DailyAmount extends Allowance {
+  spentTodayCents: number;
+}
+
+/** An entry a repeating rule made (Bills calendar: what was actually posted). */
+export interface PostedRepeat {
+  id: number;
+  date: string;
+  kind: RecurringKind;
+  amountCents: number;
+  categoryId: number | null;
+  categoryName: string | null;
+  accountName: string | null;
+  note: string;
+}
+
 export interface TodaySummary extends Allowance {
   spentTodayCents: number;
   earnedTodayCents: number;
@@ -1162,6 +1670,363 @@ interface AccountRow {
 
 
 const sumOf = (row: unknown): number => (row as { n: number | null }).n ?? 0;
+
+// ---------- CSV import (src/csvimport.ts reads the file; src/routes/import.ts runs the flow) ----------
+
+export type ChallengeStatus = 'active' | 'won' | 'lost' | 'cancelled';
+
+interface ChallengeRow {
+  id: number;
+  kind: ChallengeKind;
+  categoryId: number | null;
+  categoryName: string | null;
+  /** under_amount: cents; no_spend_days / log_every_day: days. */
+  target: number | null;
+  /** The Monday. */
+  weekStart: string;
+  /** The day it was started (null = the whole week). */
+  startDate: string | null;
+  status: ChallengeStatus;
+}
+
+export interface Challenge extends ChallengeRow {
+  progress: ChallengeProgress;
+}
+
+export type ChallengeResult = { ok: true; id: number } | { ok: false; error: 'invalid' | 'not_found' | 'too_many' | 'duplicate' };
+
+export interface StreakBoardRow {
+  /** Display name. */
+  name: string;
+  current: number;
+  longest: number;
+  /** The viewer's own row. */
+  me: boolean;
+}
+
+export type ImportFlag = 'duplicate' | 'already_imported' | 'pending' | 'transfer' | 'error';
+export type ImportStatus = 'preview' | 'done' | 'cancelled';
+
+export interface ImportBatch {
+  id: number;
+  fileName: string;
+  status: ImportStatus;
+  /** 'YYYY-MM-DD HH:MM:SS' (UTC). */
+  createdAt: string;
+  /** The file's text while the preview is open; null once imported. */
+  source: string | null;
+  /** How the file was read (JSON; the import route validates it). */
+  options: string;
+}
+
+/** One line of the file as the preview shows it. A row with flag 'error' has no date/amount/kind. */
+export interface ImportRowRecord {
+  rowNo: number;
+  date: string | null;
+  amountCents: number | null;
+  kind: Kind | null;
+  description: string;
+  categoryId: number | null;
+  /** The category the app picked (null: none); a different categoryId on import teaches a rule. */
+  suggestedId: number | null;
+  include: boolean;
+  flag: ImportFlag | null;
+  error: string | null;
+  hash: string | null;
+}
+
+/** A row the person changed in the preview. */
+export interface ImportEdit {
+  rowNo: number;
+  include: boolean;
+  categoryId: number | null;
+}
+
+/** What the duplicate check compares rows against. */
+export interface NearbyEntry {
+  id: number;
+  date: string;
+  amountCents: number;
+  kind: Kind;
+  importHash: string | null;
+}
+
+export interface LearnedRule {
+  /** Merchant key (lowercase, 1–60 characters). */
+  pattern: string;
+  categoryId: number;
+}
+
+export type ConfirmImportResult =
+  | { ok: true; imported: number }
+  | { ok: false; error: 'not_found' }
+  | { ok: false; error: 'needs_category'; count: number }
+  /** Ticked lines another import made entries for since this preview was read (now unticked). */
+  | { ok: false; error: 'imported_meanwhile'; count: number };
+
+/** At most this many imports waiting for review per person (older ones are dropped). */
+export const MAX_OPEN_IMPORTS = 5;
+
+interface ImportRowDb {
+  rowNo: number;
+  date: string | null;
+  amountCents: number | null;
+  kind: Kind | null;
+  description: string;
+  categoryId: number | null;
+  suggestedId: number | null;
+  include: number;
+  flag: ImportFlag | null;
+  error: string | null;
+  hash: string | null;
+}
+
+const IMPORT_ROW_SELECT = `
+  SELECT r.row_no AS rowNo, r.date, r.amount_cents AS amountCents, r.kind, r.description,
+         r.category_id AS categoryId, r.suggested_id AS suggestedId, r.include, r.flag, r.error, r.hash
+  FROM import_rows r JOIN import_batches b ON b.id = r.batch_id AND b.user_id = ?`;
+
+/** The import half of a person's repo. Every query is limited to `uid()`. */
+function importMethods(db: Db, uid: () => number) {
+  /** The batch, if it's this person's and still in preview. */
+  const openBatch = (id: number): boolean =>
+    db.prepare("SELECT 1 FROM import_batches WHERE id = ? AND user_id = ? AND status = 'preview'").get(id, uid()) !== undefined;
+
+  /**
+   * Insert rows for a batch. A category that isn't this person's or not of the row's kind is
+   * dropped (left for the person to pick), never stored.
+   */
+  const insertRows = (batchId: number, rows: readonly ImportRowRecord[]): void => {
+    const insert = db.prepare(
+      `INSERT INTO import_rows (batch_id, row_no, date, amount_cents, kind, description, category_id, suggested_id,
+                                include, flag, error, hash)
+       VALUES (@batchId, @rowNo, @date, @amountCents, @kind, @description,
+               (SELECT id FROM categories WHERE id = @categoryId AND user_id = @uid AND kind = @kind),
+               (SELECT id FROM categories WHERE id = @suggestedId AND user_id = @uid AND kind = @kind),
+               @include, @flag, @error, @hash)`,
+    );
+    for (const r of rows) {
+      insert.run({
+        batchId,
+        uid: uid(),
+        rowNo: r.rowNo,
+        date: r.date,
+        amountCents: r.amountCents,
+        kind: r.kind,
+        description: r.description,
+        categoryId: r.categoryId,
+        suggestedId: r.suggestedId,
+        include: r.include && r.flag !== 'error' ? 1 : 0,
+        flag: r.flag,
+        error: r.error,
+        hash: r.hash,
+      });
+    }
+  };
+
+  return {
+    /** Drop this person's imports started before `cutoff` ('YYYY-MM-DD HH:MM:SS', UTC). */
+    clearOldImports(cutoff: string): number {
+      return db.prepare('DELETE FROM import_batches WHERE user_id = ? AND created_at < ?').run(uid(), cutoff).changes;
+    },
+
+    /**
+     * A new import waiting for review, with its rows (none yet when the columns still have to be
+     * picked). Keeps at most MAX_OPEN_IMPORTS open per person by dropping the oldest.
+     */
+    createImportBatch(b: { fileName: string; source: string; options: string; createdAt: string }, rows: readonly ImportRowRecord[]): number {
+      return db.transaction(() => {
+        db.prepare(
+          `DELETE FROM import_batches WHERE user_id = ? AND status = 'preview' AND id NOT IN (
+             SELECT id FROM import_batches WHERE user_id = ? AND status = 'preview' ORDER BY created_at DESC, id DESC LIMIT ?)`,
+        ).run(uid(), uid(), MAX_OPEN_IMPORTS - 1);
+        const id = Number(db.prepare(
+          'INSERT INTO import_batches (user_id, file_name, source, options, created_at) VALUES (?, ?, ?, ?, ?)',
+        ).run(uid(), b.fileName, b.source, b.options, b.createdAt).lastInsertRowid);
+        insertRows(id, rows);
+        return id;
+      })();
+    },
+
+    getImportBatch(id: number): ImportBatch | undefined {
+      return db.prepare(
+        `SELECT id, file_name AS fileName, status, created_at AS createdAt, source, options
+         FROM import_batches WHERE id = ? AND user_id = ?`,
+      ).get(id, uid()) as ImportBatch | undefined;
+    },
+
+    /** The batch's rows, newest date first (rows that couldn't be read first of all). */
+    importRows(batchId: number): ImportRowRecord[] {
+      return (db.prepare(`${IMPORT_ROW_SELECT} WHERE r.batch_id = ? ORDER BY r.date IS NOT NULL, r.date DESC, r.row_no`)
+        .all(uid(), batchId) as ImportRowDb[]).map((r) => ({ ...r, include: r.include === 1 }));
+    },
+
+    /** Read the file again (other columns, date order or sign): new rows and options. False if not open. */
+    replaceImportRows(batchId: number, options: string, rows: readonly ImportRowRecord[]): boolean {
+      return db.transaction(() => {
+        if (!openBatch(batchId)) return false;
+        db.prepare('DELETE FROM import_rows WHERE batch_id = ?').run(batchId);
+        db.prepare('UPDATE import_batches SET options = ? WHERE id = ? AND user_id = ?').run(options, batchId, uid());
+        insertRows(batchId, rows);
+        return true;
+      })();
+    },
+
+    /**
+     * Store the person's ticks and categories. All or nothing: false (nothing saved) if the
+     * batch isn't open, a row isn't in it or can't be imported, or a category isn't theirs, is
+     * hidden or is of the other kind.
+     */
+    saveImportEdits(batchId: number, edits: readonly ImportEdit[]): boolean {
+      const save = db.transaction((): boolean => {
+        if (!openBatch(batchId)) return false;
+        const update = db.prepare(
+          `UPDATE import_rows SET include = @include, category_id = @categoryId
+           WHERE batch_id = @batchId AND row_no = @rowNo AND flag IS NOT 'error'
+             AND (@categoryId IS NULL OR EXISTS (
+               SELECT 1 FROM categories c
+               WHERE c.id = @categoryId AND c.user_id = @uid AND c.kind = import_rows.kind
+                 AND (c.archived = 0 OR c.id IS import_rows.category_id)))`,
+        );
+        for (const e of edits) {
+          const changed = update.run({ batchId, rowNo: e.rowNo, include: e.include ? 1 : 0, categoryId: e.categoryId, uid: uid() }).changes;
+          if (changed === 0) throw new ImportEditRefused();
+        }
+        return true;
+      });
+      try {
+        return save();
+      } catch (err) {
+        if (err instanceof ImportEditRefused) return false;
+        throw err;
+      }
+    },
+
+    /** Which of these import hashes this person already has entries for. */
+    importedHashes(hashes: readonly string[]): Set<string> {
+      if (hashes.length === 0) return new Set();
+      const rows = db.prepare(
+        `SELECT import_hash AS h FROM entries
+         WHERE user_id = ? AND import_hash IN (SELECT value FROM json_each(?))`,
+      ).all(uid(), JSON.stringify(hashes)) as Array<{ h: string }>;
+      return new Set(rows.map((r) => r.h));
+    },
+
+    /** Spending and income dated from `from` to `to` (inclusive), for the duplicate check. */
+    entriesNear(from: string, to: string): NearbyEntry[] {
+      return db.prepare(
+        `SELECT id, date, amount_cents AS amountCents, kind, import_hash AS importHash FROM entries
+         WHERE user_id = ? AND kind IN ('expense','income') AND date >= ? AND date <= ?
+         ORDER BY date, id`,
+      ).all(uid(), from, to) as NearbyEntry[];
+    },
+
+    /** Learned merchant → category rules, for active categories only (with their kind). */
+    categoryRules(): Array<LearnedRule & { kind: Kind }> {
+      return db.prepare(
+        `SELECT r.pattern, r.category_id AS categoryId, c.kind FROM category_rules r
+         JOIN categories c ON c.id = r.category_id AND c.user_id = r.user_id
+         WHERE r.user_id = ? AND c.archived = 0
+         ORDER BY r.pattern`,
+      ).all(uid()) as Array<LearnedRule & { kind: Kind }>;
+    },
+
+    /**
+     * The person's recent notes with their category (most recent first, at most `limit`),
+     * active categories only: an imported line whose merchant matches a past note gets that
+     * note's category.
+     */
+    recentNotes(limit = 5000): Array<{ note: string; kind: Kind; categoryId: number }> {
+      return db.prepare(
+        `SELECT e.note, e.kind, e.category_id AS categoryId FROM entries e
+         JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
+         WHERE e.user_id = ? AND e.kind IN ('expense','income') AND trim(e.note) <> '' AND c.archived = 0
+         ORDER BY e.date DESC, e.id DESC LIMIT ?`,
+      ).all(uid(), limit) as Array<{ note: string; kind: Kind; categoryId: number }>;
+    },
+
+    /** The saved column mapping for a bank's header (raw JSON; the caller validates it). */
+    getImportProfile(signature: string): string | undefined {
+      return (db.prepare('SELECT mapping FROM import_profiles WHERE user_id = ? AND signature = ?')
+        .get(uid(), signature) as { mapping: string } | undefined)?.mapping;
+    },
+
+    /**
+     * Import the ticked rows in one transaction: one entry each (note = description, import_hash
+     * set, no account, not repeating), then save the learned rules and the bank's profile and
+     * mark the batch done (its file text is dropped, the count kept in its options). A row the
+     * person ticked although the preview showed it as imported before is entered again, without
+     * a hash (the hash stays with the first copy). Refused, with nothing imported, when a ticked
+     * row has no category, or when a ticked line was imported since the preview was read (another
+     * open preview of the same file): those rows are then marked already imported and unticked.
+     */
+    confirmImport(
+      batchId: number,
+      learn: { rules: readonly LearnedRule[]; profile: { signature: string; mapping: string } | null; at: string },
+    ): ConfirmImportResult {
+      return db.transaction((): ConfirmImportResult => {
+        if (!openBatch(batchId)) return { ok: false, error: 'not_found' };
+        const rows = db.prepare(
+          `SELECT row_no AS rowNo, date, amount_cents AS amountCents, kind, description, category_id AS categoryId, hash, flag
+           FROM import_rows WHERE batch_id = ? AND include = 1 AND flag IS NOT 'error' ORDER BY date, row_no`,
+        ).all(batchId) as Array<{ rowNo: number; date: string; amountCents: number; kind: Kind; description: string; categoryId: number | null; hash: string | null; flag: ImportFlag | null }>;
+        const exists = db.prepare('SELECT 1 FROM entries WHERE user_id = ? AND import_hash = ?');
+        const meanwhile = rows.filter((r) => r.hash !== null && r.flag !== 'already_imported' && exists.get(uid(), r.hash) !== undefined);
+        if (meanwhile.length > 0) {
+          const mark = db.prepare(
+            "UPDATE import_rows SET flag = 'already_imported', include = 0 WHERE batch_id = ? AND row_no = ?",
+          );
+          for (const r of meanwhile) mark.run(batchId, r.rowNo);
+          return { ok: false, error: 'imported_meanwhile', count: meanwhile.length };
+        }
+        const missing = rows.filter((r) => r.categoryId === null).length;
+        if (missing > 0) return { ok: false, error: 'needs_category', count: missing };
+        const insert = db.prepare(
+          `INSERT INTO entries (user_id, kind, date, amount_cents, category_id, account_id, note, recurring_id, import_hash)
+           SELECT ?, c.kind, ?, ?, c.id, NULL, ?, NULL, ? FROM categories c
+           WHERE c.id = ? AND c.user_id = ? AND c.kind = ?`,
+        );
+        let imported = 0;
+        for (const r of rows) {
+          if (!isDate(r.date) || !amountOk(r.amountCents) || r.description.length > 200) throw new Error('bad import row');
+          const hash = r.hash !== null && exists.get(uid(), r.hash) === undefined ? r.hash : null;
+          const ok = insert.run(uid(), r.date, r.amountCents, r.description, hash, r.categoryId, uid(), r.kind).changes;
+          if (ok !== 1) throw new Error('import category not found for this account');
+          imported++;
+        }
+        const rule = db.prepare(
+          `INSERT INTO category_rules (user_id, pattern, category_id)
+           SELECT ?, ?, id FROM categories WHERE id = ? AND user_id = ?
+           ON CONFLICT (user_id, pattern) DO UPDATE SET category_id = excluded.category_id`,
+        );
+        for (const r of learn.rules) {
+          if (r.pattern.length >= 1 && r.pattern.length <= 60 && r.pattern === r.pattern.toLowerCase()) {
+            rule.run(uid(), r.pattern, r.categoryId, uid());
+          }
+        }
+        if (learn.profile) {
+          db.prepare(
+            `INSERT INTO import_profiles (user_id, signature, mapping, updated_at) VALUES (?, ?, ?, ?)
+             ON CONFLICT (user_id, signature) DO UPDATE SET mapping = excluded.mapping, updated_at = excluded.updated_at`,
+          ).run(uid(), learn.profile.signature, learn.profile.mapping, learn.at);
+        }
+        db.prepare(
+          `UPDATE import_batches SET status = 'done', source = NULL, options = json_set(options, '$.imported', ?)
+           WHERE id = ? AND user_id = ?`,
+        ).run(imported, batchId, uid());
+        return { ok: true, imported };
+      })();
+    },
+
+    /** Cancel an import that's still in preview (its rows go with it). */
+    deleteImportBatch(id: number): boolean {
+      return db.prepare("DELETE FROM import_batches WHERE id = ? AND user_id = ? AND status = 'preview'").run(id, uid()).changes > 0;
+    },
+  };
+}
+
+/** saveImportEdits: an edit the database refused (rolls the whole save back). */
+class ImportEditRefused extends Error {}
 
 /** The money half of a person's repo. Every query is limited to `uid()`. */
 function moneyMethods(db: Db, uid: () => number) {
@@ -1567,17 +2432,25 @@ function moneyMethods(db: Db, uid: () => number) {
       const tomorrow = nextDay(today);
       const spentBefore = sum('expense', monthStart(month), today);
       const spentToday = sum('expense', today, tomorrow);
-      const monthBudget = sumOf(db.prepare(
-        `SELECT SUM(b.limit_cents) AS n FROM budgets b JOIN categories c ON c.id = b.category_id
-         WHERE c.user_id = ? AND c.kind = 'expense' AND b.month = ?`,
-      ).get(uid(), month));
+      const { monthBudgetCents, dailyCents, leftTodayCents, daysLeft } = budgetedAllowance(db, uid(), today);
       return {
         spentTodayCents: spentToday,
         earnedTodayCents: sum('income', today, tomorrow),
         paidTodayCents: sum('payment', today, tomorrow),
         spentThisMonthCents: spentBefore + spentToday,
-        ...dailyAllowance(monthBudget, spentBefore, spentToday, today),
+        monthBudgetCents,
+        dailyCents,
+        leftTodayCents,
+        daysLeft,
       };
+    },
+
+    /**
+     * Home's "left today": the month budget is what's available (limit + rollover) over the
+     * categories with a limit this month; only spending in those categories counts.
+     */
+    dailyAmount(today: string): DailyAmount {
+      return budgetedAllowance(db, uid(), today);
     },
 
     // ---- goals ----
@@ -2120,6 +2993,34 @@ export interface NotifyPerson {
   subscriptions: number;
   settings: NotifySettings;
 }
+
+/**
+ * The household streak board: the one read across people for habits, and it returns only display
+ * names and streak numbers (current and longest, each worked out in that person's own time zone)
+ * of the people who chose to show theirs — no dates, amounts or categories. Someone who hasn't
+ * opted in themselves gets an empty board.
+ */
+export function createStreakBoardRepo(db: Db) {
+  return {
+    /** `todayFor(timeZone)`: that person's today ('YYYY-MM-DD'); null = the server's zone. */
+    board(viewerId: number, todayFor: (timeZone: string | null) => string): StreakBoardRow[] {
+      const viewerShares = db.prepare('SELECT share_streak FROM users WHERE id = ?').pluck().get(viewerId) === 1;
+      if (!viewerShares) return [];
+      const people = db.prepare(
+        'SELECT id, display_name AS name, time_zone AS timeZone FROM users WHERE share_streak = 1 ORDER BY id',
+      ).all() as Array<{ id: number; name: string; timeZone: string | null }>;
+      return people
+        .map((p): StreakBoardRow => {
+          const today = todayFor(p.timeZone);
+          const s = streakInfo(activityDatesOf(db, p.id, today), today);
+          return { name: p.name, current: s.current, longest: s.longest, me: p.id === viewerId };
+        })
+        .sort((a, b) => b.current - a.current || b.longest - a.longest || a.name.localeCompare(b.name));
+    },
+  };
+}
+
+export type StreakBoardRepo = ReturnType<typeof createStreakBoardRepo>;
 
 /**
  * What the push scheduler needs across people, and nothing more: who exists (id, zone,

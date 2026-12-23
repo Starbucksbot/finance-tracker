@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { Category } from '../db/repo.js';
+import { nextMonth } from '../months.js';
 import { COLOR_RE, PALETTE } from '../palette.js';
 import { notFound, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
 
@@ -124,7 +125,8 @@ export function categoriesRouter(ctx: RouteCtx): Router {
   router.post('/categories/:id/archive', (req, res) => {
     const cat = catOr404(req, res);
     if (!cat) return;
-    repo.setArchived(cat.id, true);
+    // its limit ends after this month (this month's budget stays as it is)
+    repo.setArchived(cat.id, true, nextMonth(ctx.thisMonth()));
     done(req, res);
   });
 

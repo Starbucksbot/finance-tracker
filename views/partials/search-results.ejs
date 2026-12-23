@@ -1,0 +1,20 @@
+<div id="search-results" data-status="<%= error ? error : !summary ? '' : summary.count === 1 ? '1 match' : summary.count + ' matches' %>">
+  <%# data-status: read out by the page's live region (views/search.ejs) when typing changes the results %>
+  <%- include('refresh', { view: 'search-results', here: url }) %>
+  <% if (error) { %>
+    <p class="msg msg-error" role="alert"><%= error %></p>
+  <% } else { %>
+    <div class="sum">
+      <div><small>Matches</small><strong><%= summary.count %></strong></div>
+      <div><small>Spent</small><strong><%= money(summary.spentCents) %></strong></div>
+      <div><small>Income</small><strong class="inc"><%= money(summary.incomeCents) %></strong></div>
+    </div>
+    <% if (!summary.count) { %>
+      <div class="empty">
+        <h2>No entries match</h2>
+        <p class="muted">Try fewer words or clear some filters.</p>
+      </div>
+    <% } %>
+    <%- include('search-more') %>
+  <% } %>
+</div>

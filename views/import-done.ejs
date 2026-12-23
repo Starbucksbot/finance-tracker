@@ -1,0 +1,15 @@
+<%- include('partials/head', { title, csrf }) %>
+<main class="page has-nav">
+  <a class="back" href="/more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>More</a>
+  <div class="empty">
+    <h1>Imported <%= imported %> <%= imported === 1 ? 'entry' : 'entries' %></h1>
+    <p class="note">They're in your entries now, like ones you typed in. Categories you changed are remembered for next time.</p>
+  </div>
+  <a class="btn btn-primary sheet-link" href="/entries">See entries</a>
+  <a class="btn btn-secondary sheet-link" href="/import">Import another file</a>
+</main>
+<% if (toast) { %>
+  <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"><%- include('partials/toast', { message: 'Imported ' + imported + (imported === 1 ? ' entry' : ' entries') }) %></div>
+<% } %>
+<%- include('partials/nav') %>
+<%- include('partials/foot') %>

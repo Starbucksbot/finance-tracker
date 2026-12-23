@@ -1,0 +1,100 @@
+<%- include('partials/head', { title, csrf }) %>
+<main class="page has-nav imp-page">
+  <a class="back" href="/import"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Import</a>
+  <h1>Check the import</h1>
+  <% if (batch.fileName) { %><p class="muted"><%= batch.fileName %></p><% } %>
+  <% if (error) { %><p class="msg msg-error" role="alert"><%= error %></p><% } %>
+  <% options.errors.forEach(function (e) { %><p class="msg msg-error"><%= e %></p><% }); %>
+
+  <div class="cards" aria-live="polite">
+    <div class="card"><small>To import</small><strong data-imp-count><%= counts.include %></strong></div>
+    <div class="card"><small>Need a category</small><strong class="<%= counts.needCategory ? 'warn' : '' %>" data-imp-need><%= counts.needCategory %></strong></div>
+    <div class="card wide imp-flagged"><small>Flagged and left out unless you tick them</small><strong><%= counts.flagged %></strong></div>
+  </div>
+
+  <%# One form for the whole list: the date/sign buttons and Import send every tick and category,
+      so nothing picked so far is lost. Unticked boxes send nothing (= leave the row out). %>
+  <form method="post" action="/import/<%= batch.id %>/confirm" id="imp-form" data-import-preview>
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+
+    <section class="panel imp-read" aria-labelledby="h-read">
+      <h2 id="h-read">How the file was read</h2>
+      <% if (options.orderChoosable) { %>
+        <p class="lab" id="lab-order">Dates <%= options.dateOrder === 'MDY' ? 'month first (03/04 = Mar 4)' : 'day first (03/04 = 3 Apr)' %>. Wrong?</p>
+        <div class="imp-choice" role="group" aria-labelledby="lab-order">
+          <button type="submit" class="btn btn-secondary<%= options.dateOrder === 'MDY' ? ' on' : '' %>" formaction="/import/<%= batch.id %>/options" name="dateOrder" value="MDY" aria-pressed="<%= options.dateOrder === 'MDY' %>">Month first</button>
+          <button type="submit" class="btn btn-secondary<%= options.dateOrder === 'DMY' ? ' on' : '' %>" formaction="/import/<%= batch.id %>/options" name="dateOrder" value="DMY" aria-pressed="<%= options.dateOrder === 'DMY' %>">Day first</button>
+        </div>
+      <% } %>
+      <% const signOpen = options.askSign && !options.signChosen; %>
+      <% if (options.mapping && options.mapping.amount !== undefined && options.askSign) { %>
+        <%# Every amount is positive: ask in plain words, nothing picked until the person answers. %>
+        <p class="lab" id="lab-sign">Every amount in this file is positive. Are these lines spending or money coming in?</p>
+        <div class="imp-choice" role="group" aria-labelledby="lab-sign">
+          <button type="submit" class="btn btn-secondary<%= !signOpen && options.spendingSign === 'positive' ? ' on' : '' %>" formaction="/import/<%= batch.id %>/options" name="spendingSign" value="positive" aria-pressed="<%= !signOpen && options.spendingSign === 'positive' %>">Spending (purchases)</button>
+          <button type="submit" class="btn btn-secondary<%= !signOpen && options.spendingSign === 'negative' ? ' on' : '' %>" formaction="/import/<%= batch.id %>/options" name="spendingSign" value="negative" aria-pressed="<%= !signOpen && options.spendingSign === 'negative' %>">Money coming in</button>
+        </div>
+      <% } else if (options.mapping && options.mapping.amount !== undefined) { %>
+        <p class="lab" id="lab-sign">Spending shows as</p>
+        <div class="imp-choice" role="group" aria-labelledby="lab-sign">
+          <button type="submit" class="btn btn-secondary<%= options.spendingSign === 'negative' ? ' on' : '' %>" formaction="/import/<%= batch.id %>/options" name="spendingSign" value="negative" aria-pressed="<%= options.spendingSign === 'negative' %>">Negative (−12.00)</button>
+          <button type="submit" class="btn btn-secondary<%= options.spendingSign === 'positive' ? ' on' : '' %>" formaction="/import/<%= batch.id %>/options" name="spendingSign" value="positive" aria-pressed="<%= options.spendingSign === 'positive' %>">Positive (12.00)</button>
+        </div>
+      <% } %>
+      <p class="hint"><a class="text-link" href="/import/<%= batch.id %>/columns">Wrong columns? Pick them yourself</a></p>
+    </section>
+
+    <p class="note">Unticked lines are left out: <strong>already imported</strong> (this exact line came in before), <strong>looks like an entry you have</strong> (same type and amount within <%= duplicateDays %> days), <strong>still pending at the bank</strong>, or <strong>looks like a transfer</strong> between your own accounts. Tick one to import it anyway. A category you change is remembered for that shop next time.</p>
+
+    <% if (!groups.length) { %>
+      <div class="empty"><h2>Nothing to import</h2><p class="note">No line of this file could be read. Try picking the columns yourself.</p></div>
+    <% } %>
+    <% groups.forEach(function (g) { %>
+      <section aria-label="<%= g.label %>">
+        <h2 class="day"><%= g.label %></h2>
+        <ul class="rows">
+          <% g.rows.forEach(function (r) { const what = (r.description || 'No description') + ', ' + money(r.amountCents); %>
+            <li class="imp-row<%= r.flag ? ' flagged' : '' %>" data-imp-row>
+              <label class="imp-tick">
+                <input type="checkbox" name="i<%= r.rowNo %>" value="1"<%= r.include ? ' checked' : '' %> aria-label="Import <%= what %>">
+              </label>
+              <span class="row-text">
+                <strong><%= r.description || 'No description' %></strong>
+                <small class="<%= r.flag ? 'imp-flag' : '' %>"><%= r.flag ? flagText[r.flag] : signOpen ? 'Spending or money in? See the question above' : (r.kind === 'income' ? 'Money in' : 'Spending') %> · line <%= r.rowNo %></small>
+              </span>
+              <span class="amt<%= r.kind === 'income' && !signOpen ? ' inc' : '' %>"><%= r.kind === 'income' && !signOpen ? '+' : '' %><%= money(r.amountCents) %></span>
+              <select class="field imp-cat<%= r.include && r.categoryId === null ? ' has-error' : '' %>" name="c<%= r.rowNo %>" aria-label="Category for <%= what %>">
+                <option value="">Pick a category</option>
+                <% choices(r.kind, r.categoryId).forEach(function (c) { %>
+                  <option value="<%= c.id %>"<%= c.id === r.categoryId ? ' selected' : '' %>><%= c.name %><%= c.archived ? ' (hidden)' : '' %></option>
+                <% }); %>
+              </select>
+            </li>
+          <% }); %>
+        </ul>
+      </section>
+    <% }); %>
+
+    <% if (errorRows.length) { %>
+      <details class="panel imp-errors">
+        <summary><%= errorRows.length %> <%= errorRows.length === 1 ? 'line' : 'lines' %> couldn't be read and won't be imported</summary>
+        <ul class="rows">
+          <% errorRows.forEach(function (r) { %>
+            <li class="row"><span class="row-text"><strong>Line <%= r.rowNo %>: <%= r.error %></strong><small><%= r.description || 'No description' %></small></span></li>
+          <% }); %>
+        </ul>
+      </details>
+    <% } %>
+
+    <div class="imp-bar">
+      <% if (signOpen) { %><p class="hint" id="imp-sign-first">Answer the question at the top first.</p><% } %>
+      <button type="submit" class="btn btn-primary" data-imp-submit<%= signOpen ? ' disabled aria-describedby=imp-sign-first' : '' %>>Import <%= counts.include %> <%= counts.include === 1 ? 'entry' : 'entries' %></button>
+    </div>
+  </form>
+  <form method="post" action="/import/<%= batch.id %>/cancel">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <button type="submit" class="btn btn-link">Cancel import</button>
+  </form>
+</main>
+<%- include('partials/nav') %>
+<%- include('partials/foot') %>

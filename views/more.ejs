@@ -2,10 +2,11 @@
 <main class="page has-nav">
   <h1>More</h1>
   <p class="signed-in">Signed in as <strong><%= user.displayName %></strong></p>
-  <ul class="rows">
+  <h2 class="more-h" id="more-habits">Habits</h2>
+  <ul class="rows more-group" aria-labelledby="more-habits">
     <li>
       <a class="row" href="/progress">
-        <span class="row-text"><strong>Progress</strong><small>Streak, no-spend days and badges</small></span>
+        <span class="row-text"><strong>Progress</strong><small>Streak, challenges, no-spend days and badges</small></span>
         <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
       </a>
     </li>
@@ -16,8 +17,23 @@
       </a>
     </li>
     <li>
+      <a class="row" href="/year">
+        <span class="row-text"><strong>Year in review</strong><small>Your year in numbers</small></span>
+        <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+      </a>
+    </li>
+  </ul>
+  <h2 class="more-h" id="more-money">Planning</h2>
+  <ul class="rows more-group" aria-labelledby="more-money">
+    <li>
       <a class="row" href="/recurring">
-        <span class="row-text"><strong>Repeating</strong><small>Rent, paychecks and other regular entries</small></span>
+        <span class="row-text"><strong>Repeating entries</strong><small>Rent, paychecks and other regular entries</small></span>
+        <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+      </a>
+    </li>
+    <li>
+      <a class="row" href="/bills">
+        <span class="row-text"><strong>Bills calendar</strong><small>What your repeating entries add, day by day</small></span>
         <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
       </a>
     </li>
@@ -27,15 +43,27 @@
         <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
       </a>
     </li>
+  </ul>
+  <h2 class="more-h" id="more-data">Your data</h2>
+  <ul class="rows more-group" aria-labelledby="more-data">
+    <li>
+      <a class="row" href="/import">
+        <span class="row-text"><strong>Import from bank</strong><small>Add entries from your bank's CSV file</small></span>
+        <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+      </a>
+    </li>
     <li>
       <a class="row" href="/export">
         <span class="row-text"><strong>Export</strong><small>Download a spreadsheet file</small></span>
         <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
       </a>
     </li>
+  </ul>
+  <h2 class="more-h" id="more-account">Account</h2>
+  <ul class="rows more-group" aria-labelledby="more-account">
     <li>
       <a class="row" href="/settings">
-        <span class="row-text"><strong>Settings</strong><small>Currency, time zone and notifications</small></span>
+        <span class="row-text"><strong>Settings</strong><small>Currency, time zone, streaks and notifications</small></span>
         <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
       </a>
     </li>

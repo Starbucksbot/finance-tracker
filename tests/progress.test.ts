@@ -115,6 +115,38 @@ describe('checkBadges (repo)', () => {
     expect(me.listBadges().some((b) => b.code === 'under-budget-2026-11')).toBe(true); // other badges stay
   });
 
+  it('badges count limits carried forward, and measure against what was available', () => {
+    const { me } = repos();
+    const g = cat(me, 'Groceries');
+    me.setBudget(g, '2026-08', 10_000); // one row: holds for September–November too
+    me.checkIn('2026-12-01');
+    spend(me, '2026-09-10', 5_000);
+    const codes = me.checkBadges('2026-12-02');
+    expect(codes).toEqual(expect.arrayContaining(['under-budget-2026-08', 'under-budget-2026-11', `under-budget-3-${g}-2026-10`]));
+    expect(codes).not.toContain('under-budget-2026-07'); // before the limit was set
+    expect(codes).not.toContain('under-budget-2026-12'); // this month isn't over
+
+    // rollover: $150 spent against $100 + $50 left from the month before is still within
+    const r = cat(me, 'Rent');
+    me.setBudget(r, '2026-05', 10_000);
+    me.setRollover(r, '2026-05');
+    spend(me, '2026-05-10', 5_000, 'Rent');
+    spend(me, '2026-06-10', 15_000, 'Rent');
+    me.clearBudget(r, '2026-07');
+    expect(me.checkBadges('2026-12-03')).toEqual(expect.arrayContaining(['under-budget-2026-05', 'under-budget-2026-06']));
+  });
+
+  it('no badge for months after a limit was removed', () => {
+    const { me } = repos();
+    me.setBudget(cat(me, 'Groceries'), '2026-08', 10_000);
+    me.clearBudget(cat(me, 'Groceries'), '2026-10');
+    me.checkIn('2026-12-01');
+    const codes = me.checkBadges('2026-12-02');
+    expect(codes).toContain('under-budget-2026-09');
+    expect(codes).not.toContain('under-budget-2026-10');
+    expect(codes).not.toContain('under-budget-2026-11');
+  });
+
   it('a budget over its limit earns no under-budget badge', () => {
     const { me } = repos();
     me.setBudget(cat(me, 'Groceries'), '2026-11', 10_000);

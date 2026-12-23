@@ -161,6 +161,25 @@ describe('notifier: budget alerts', () => {
     expect((await t.tickAt('2027-01-02T15:00:00Z')).map((s) => s.payload.body)).toEqual(["Groceries has reached 90% of this month's budget."]);
   });
 
+  it('uses the limit carried forward from an earlier month, plus rollover', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    const groceries = cat(r, 'Groceries');
+    r.setBudget(groceries, '2026-10', 10_000); // no December row: October's limit holds
+    r.createEntry({ date: '2026-12-05', amountCents: 9_000, categoryId: groceries, note: '' });
+    expect((await t.tickAt('2026-12-22T15:00:00Z')).map((s) => s.payload.body)).toEqual(["Groceries has reached 90% of this month's budget."]);
+
+    const rent = cat(r, 'Rent');
+    r.setBudget(rent, '2026-11', 10_000);
+    r.setRollover(rent, '2026-11'); // nothing spent in November: $100 carried, $200 available
+    r.createEntry({ date: '2026-12-05', amountCents: 15_000, categoryId: rent, note: '' }); // 75 %
+    expect(await t.tickAt('2026-12-22T15:05:00Z')).toEqual([]);
+    r.createEntry({ date: '2026-12-06', amountCents: 2_000, categoryId: rent, note: '' }); // 85 %
+    expect((await t.tickAt('2026-12-22T15:10:00Z')).map((s) => s.payload.body)).toEqual(["Rent has reached 85% of this month's budget."]);
+  });
+
   it('entrySaved checks straight away (still once) and only for that person', async () => {
     const t = setup();
     const me = t.mk('me');
@@ -206,6 +225,8 @@ describe('notifier: recap, badges, repeating entries', () => {
     const at9 = await t.tickAt('2027-01-01T14:00:00Z');
     expect(at9.map((s) => s.payload)).toEqual([
       { title: 'Monthly recap', body: 'Your December recap is ready.', url: '/recap?month=2026-12', tag: 'recap' },
+      // Jan 1: the year in review too (tested on its own below)
+      { title: 'Year in review', body: 'Your 2026 in review is ready.', url: '/year?year=2026', tag: 'year' },
     ]);
     expect(await t.tickAt('2027-01-01T14:05:00Z')).toEqual([]);
     expect(await t.tickAt('2027-01-02T14:00:00Z')).toEqual([]);
@@ -496,5 +517,68 @@ describe('hourIn', () => {
     expect(hourIn('America/New_York', new Date('2026-07-01T00:00:00Z'))).toBe(20);
     expect(hourIn('Europe/Paris', new Date('2026-12-22T23:30:00Z'))).toBe(0);
     expect(hourIn('UTC', new Date('2026-12-22T00:00:00Z'))).toBe(0);
+  });
+});
+
+describe('notifier: weekly challenges and the year in review', () => {
+  it('a won challenge: decided on the tick after Sunday, one push under Goals and badges, no amounts', async () => {
+    const t = setup();
+    const me = t.mk('me'); // America/New_York
+    const off = t.mk('off');
+    t.subscribe(me, EP('me'));
+    t.subscribe(off, EP('off'));
+    const r = createRepo(t.db, me);
+    const o = createRepo(t.db, off);
+    r.setNotifySettings({ remindHour: null, budget: false, goals: true, recap: false, recurring: false });
+    o.setNotifySettings({ remindHour: null, budget: false, goals: false, recap: false, recurring: false });
+    const won = r.createChallenge({ kind: 'under_amount', categoryId: cat(r, 'Groceries'), target: 10_000 }, '2026-12-22');
+    const lost = r.createChallenge({ kind: 'no_category', categoryId: cat(r, 'Eating out'), target: null }, '2026-12-22');
+    const offWon = o.createChallenge({ kind: 'under_amount', categoryId: cat(o, 'Groceries'), target: 10_000 }, '2026-12-22');
+    if (!won.ok || !lost.ok || !offWon.ok) throw new Error('create');
+    r.createEntry({ date: '2026-12-23', amountCents: 9_999, categoryId: cat(r, 'Groceries'), note: '' });
+    r.createEntry({ date: '2026-12-23', amountCents: 500, categoryId: cat(r, 'Eating out'), note: '' });
+
+    expect(await t.tickAt('2026-12-27T15:00:00Z')).toEqual([]); // Sunday: not decided yet
+    expect(r.getChallenge(won.id, '2026-12-27')?.status).toBe('active');
+    // Monday 00:30 in New York: decided, but nothing buzzes before 08:00
+    expect(await t.tickAt('2026-12-28T05:30:00Z')).toEqual([]);
+    expect(r.getChallenge(won.id, '2026-12-28')?.status).toBe('won');
+    expect(r.getChallenge(lost.id, '2026-12-28')?.status).toBe('lost');
+    expect(o.getChallenge(offWon.id, '2026-12-28')?.status).toBe('won'); // decided for everyone…
+    const at8 = await t.tickAt('2026-12-28T13:00:00Z');
+    expect(at8.map((s) => [s.endpoint, s.payload.title, s.payload.body, s.payload.url])).toEqual([
+      [EP('me'), 'New badge · Won: Groceries under the limit this week', 'You won a weekly challenge.', '/progress'],
+    ]); // …pushed only where Goals and badges is on
+    expect(noMoney(at8)).toBe(true);
+    expect(await t.tickAt('2026-12-28T13:05:00Z')).toEqual([]);
+    expect(await t.tickAt('2026-12-29T13:00:00Z')).toEqual([]);
+  });
+
+  it('year in review: Jan 1 from 09:00 local, once, under the recap toggle, only with entries that year', async () => {
+    const t = setup();
+    const me = t.mk('me'); // America/New_York
+    const paris = t.mk('paris', 'Europe/Paris');
+    const empty = t.mk('empty');
+    const noRecap = t.mk('norecap');
+    for (const id of [me, paris, empty, noRecap]) {
+      t.subscribe(id, EP(String(id)));
+      createRepo(t.db, id).setNotifySettings({ remindHour: null, budget: false, goals: false, recap: id !== noRecap, recurring: false });
+    }
+    for (const id of [me, paris, noRecap]) {
+      const r = createRepo(t.db, id);
+      r.createEntry({ date: '2026-03-05', amountCents: 500, categoryId: cat(r, 'Groceries'), note: '' }); // not December: no monthly recap
+    }
+    const yearOnly = (s: Sent[]) => s.filter((m) => m.payload.tag === 'year');
+    expect(yearOnly(await t.tickAt('2027-01-01T07:55:00Z'))).toEqual([]); // 08:55 in Paris
+    const parisAt9 = yearOnly(await t.tickAt('2027-01-01T08:00:00Z'));
+    expect(parisAt9.map((s) => [s.endpoint, s.payload])).toEqual([
+      [EP(String(paris)), { title: 'Year in review', body: 'Your 2026 in review is ready.', url: '/year?year=2026', tag: 'year' }],
+    ]);
+    expect(yearOnly(await t.tickAt('2027-01-01T13:55:00Z'))).toEqual([]); // 08:55 in New York
+    const nyAt9 = yearOnly(await t.tickAt('2027-01-01T14:00:00Z'));
+    expect(nyAt9.map((s) => s.endpoint)).toEqual([EP(String(me))]);
+    expect(noMoney(nyAt9)).toBe(true);
+    expect(yearOnly(await t.tickAt('2027-01-01T20:00:00Z'))).toEqual([]);
+    expect(yearOnly(await t.tickAt('2027-01-02T14:00:00Z'))).toEqual([]); // only on the 1st
   });
 });

@@ -1,0 +1,6 @@
+<%# One page of results and the "Show more" button that swaps itself for the next page. %>
+<% if (locals.moreStart) { %><p class="sr-only" tabindex="-1" data-more-start>More results</p><% } %>
+<%- include('entry-rows', { groups, editQuery }) %>
+<% if (nextUrl) { %>
+  <a class="btn btn-secondary more-btn" href="<%= nextUrl %>" hx-get="<%= nextUrl %>" hx-target="this" hx-swap="outerHTML">Show more</a>
+<% } %>

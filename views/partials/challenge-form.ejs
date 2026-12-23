@@ -1,0 +1,61 @@
+<div class="sheet-head">
+  <h2><%= title %></h2>
+  <a class="icon-btn" href="/progress" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<form method="post" action="/challenges" hx-post="/challenges" hx-target="#challenges-view" hx-swap="outerHTML" class="sheet-form challenge-form">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <% if (errors.form) { %><p class="msg msg-error" role="alert"><%= errors.form %></p><% } %>
+
+  <fieldset class="checks">
+    <legend class="lab">This week</legend>
+    <label class="check">
+      <input type="radio" name="kind" value="no_category"<%= values.kind === 'no_category' ? ' checked' : '' %>>
+      <span><strong>No spending in a category</strong><small>Like no Eating out until Sunday</small></span>
+    </label>
+    <label class="check">
+      <input type="radio" name="kind" value="under_amount"<%= values.kind === 'under_amount' ? ' checked' : '' %>>
+      <span><strong>Keep a category under an amount</strong><small>Like Groceries under <%= symbol %>100</small></span>
+    </label>
+    <label class="check">
+      <input type="radio" name="kind" value="no_spend_days"<%= values.kind === 'no_spend_days' ? ' checked' : '' %>>
+      <span><strong>No-spend days</strong><small>Days you log something and spend nothing</small></span>
+    </label>
+    <label class="check">
+      <input type="radio" name="kind" value="log_every_day"<%= values.kind === 'log_every_day' ? ' checked' : '' %>>
+      <span><strong>Log something every day</strong><small><%= daysLeft === 1 ? 'Today' : 'Each of the ' + daysLeft + ' days left this week' %></small></span>
+    </label>
+  </fieldset>
+  <% if (errors.kind) { %><p class="msg msg-error" role="alert"><%= errors.kind %></p><% } %>
+
+  <div class="f-cat">
+    <label class="lab" for="ch-cat">Category</label>
+    <select id="ch-cat" class="field<%= errors.categoryId ? ' has-error' : '' %>" name="categoryId">
+      <% categories.forEach(function (c) { %>
+        <option value="<%= c.id %>"<%= String(c.id) === values.categoryId ? ' selected' : '' %>><%= c.name %></option>
+      <% }); %>
+    </select>
+    <% if (errors.categoryId) { %><p class="msg msg-error" role="alert"><%= errors.categoryId %></p><% } %>
+  </div>
+
+  <div class="f-amount">
+    <label class="lab" for="ch-amount">Under</label>
+    <div class="money-field<%= errors.amount ? ' has-error' : '' %>">
+      <span aria-hidden="true"><%= symbol %></span>
+      <input id="ch-amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="100" value="<%= values.amount %>">
+    </div>
+    <% if (errors.amount) { %><p class="msg msg-error" role="alert"><%= errors.amount %></p><% } %>
+  </div>
+
+  <div class="f-days">
+    <label class="lab" for="ch-days">How many days</label>
+    <select id="ch-days" class="field<%= errors.days ? ' has-error' : '' %>" name="days">
+      <% days.forEach(function (n) { %>
+        <option value="<%= n %>"<%= String(n) === values.days ? ' selected' : '' %>><%= n %> <%= n === 1 ? 'day' : 'days' %></option>
+      <% }); %>
+    </select>
+    <% if (errors.days) { %><p class="msg msg-error" role="alert"><%= errors.days %></p><% } %>
+  </div>
+
+  <p class="hint">It ends on Sunday<%= daysLeft === 1 ? ' (today)' : '' %>. Up to 3 challenges at a time.</p>
+  <button type="submit" class="btn btn-primary">Start</button>
+</form>

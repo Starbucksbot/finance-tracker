@@ -45,6 +45,22 @@
     <button type="submit" class="btn btn-primary">Save</button>
   </form>
 
+  <section class="notify" id="streaks" aria-labelledby="streaks-h">
+    <h2 id="streaks-h">Household streaks</h2>
+    <% if (streakSaved) { %>
+      <p class="msg msg-ok" role="status" tabindex="-1" autofocus>Saved.</p>
+    <% } %>
+    <form method="post" action="/settings/streak" class="stack notify-form">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <label class="check">
+        <input type="checkbox" name="share" value="1"<%= shareStreak ? ' checked' : '' %>>
+        <span><strong>Show my streak to the others</strong><small>Your name, current streak and longest streak on Progress. Nothing else.</small></span>
+      </label>
+      <p class="hint">Only people who turn this on see the board.</p>
+      <button type="submit" class="btn btn-primary">Save</button>
+    </form>
+  </section>
+
   <section class="notify" id="notifications" aria-labelledby="notify-h">
     <h2 id="notify-h">Notifications</h2>
     <%# Filled in by app.js: on / off / blocked / not supported on this phone. %>
@@ -95,11 +111,11 @@
         </label>
         <label class="check">
           <input type="checkbox" name="goals" value="1"<%= notify.goals ? ' checked' : '' %>>
-          <span><strong>Goals and badges</strong><small>Savings milestones, shared goals and streaks</small></span>
+          <span><strong>Goals and badges</strong><small>Savings milestones, shared goals, streaks and challenges won</small></span>
         </label>
         <label class="check">
           <input type="checkbox" name="recap" value="1"<%= notify.recap ? ' checked' : '' %>>
-          <span><strong>Monthly recap</strong><small>On the 1st, when last month's recap is ready</small></span>
+          <span><strong>Monthly recap</strong><small>On the 1st, when last month's recap is ready (and on Jan 1, your year in review)</small></span>
         </label>
         <label class="check">
           <input type="checkbox" name="recurring" value="1"<%= notify.recurring ? ' checked' : '' %>>

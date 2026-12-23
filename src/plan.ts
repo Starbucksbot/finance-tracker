@@ -171,4 +171,47 @@ export function dailyAllowance(
   return { monthBudgetCents, dailyCents, leftTodayCents: dailyCents - spentTodayCents, daysLeft };
 }
 
+/** One month of one expense category's budget, as stored and as spent. */
+export interface BudgetMonthIn {
+  month: Month;
+  /** The limit in force that month (the latest budgets row at or before it); null = none. */
+  limitCents: number | null;
+  spentCents: number;
+}
+
+export interface BudgetMonth extends BudgetMonthIn {
+  /** Left over from last month and added to this one (0 when rollover is off or nothing was left). */
+  carryCents: number;
+  /** limit + carry; null when there's no limit. What status, alerts, badges and the allowance use. */
+  availableCents: number | null;
+}
+
+/**
+ * Rollover along consecutive months, oldest first. With rollover on from `rolloverFrom`:
+ * carry(rolloverFrom) = 0, and for each later month carry = max(0, available − spent) of the month
+ * before; a month with no limit ends the chain (the next month starts again from 0). Only unspent
+ * money carries: going over never lowers the next month. Months before `rolloverFrom` (or all of
+ * them when it's null) carry nothing. The list must start no later than `rolloverFrom` for months
+ * after it to get their carry; a gap in the list is treated as a reset.
+ */
+export function rolloverMonths(months: readonly BudgetMonthIn[], rolloverFrom: Month | null): BudgetMonth[] {
+  const out: BudgetMonth[] = [];
+  let prev: BudgetMonth | undefined;
+  for (const m of months) {
+    let carryCents = 0;
+    if (rolloverFrom !== null && m.month > rolloverFrom && prev !== undefined && prev.availableCents !== null
+        && shiftMonth(prev.month, 1) === m.month) {
+      carryCents = Math.max(0, prev.availableCents - prev.spentCents);
+    }
+    const cur: BudgetMonth = {
+      ...m,
+      carryCents: m.limitCents === null ? 0 : carryCents,
+      availableCents: m.limitCents === null ? null : m.limitCents + carryCents,
+    };
+    out.push(cur);
+    prev = cur;
+  }
+  return out;
+}
+
 const clamp01 = (n: number): number => Math.min(1, Math.max(0, n));

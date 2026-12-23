@@ -376,7 +376,8 @@ progress.p-over::-moz-progress-bar { background: var(--danger); }
 .money-field input { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; font-size: 20px; }
 .bedit .btn.compact { width: auto; flex: 1; min-height: 52px; margin-top: 0; font-size: 16px; }
 .money-field input { height: 48px; padding: 0; }
-.copy-form { margin-top: 16px; }
+.bhint { margin: 6px 0 0; font-size: 14px; color: var(--muted); }
+.bedit .bhint { margin: 0; }
 
 /* ---------- export ---------- */
 .back { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; color: #a9a3f0; text-decoration: none; font-size: 16px; }
@@ -608,3 +609,128 @@ a.bitem:active { opacity: 0.8; }
 .check small { font-size: 14px; color: var(--muted); }
 .check-sub { padding: 0 0 14px 38px; }
 .notify-form:has(input[name='remind']:not(:checked)) .check-sub { display: none; }
+
+/* Home: daily amount and what's coming up; Bills calendar */
+.text-link { display: inline-block; padding: 12px 0; color: var(--accent); font-weight: 500; text-decoration: none; }
+.day-setup { margin: 6px 0 0; font-size: 15px; }
+.day-card { margin-top: 14px; padding: 14px 16px; border-radius: 16px; background: var(--surface); }
+.day-card strong { display: block; font-size: 28px; font-weight: 600; color: var(--income); overflow-wrap: anywhere; }
+.day-card.over strong { color: var(--warning); }
+.day-card small { display: block; margin-top: 2px; font-size: 15px; color: var(--muted); }
+.coming-up {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px;
+  margin-top: 10px; padding: 8px 10px 8px 16px; border-radius: 14px; background: var(--surface);
+  color: var(--text); text-decoration: none; font-size: 15px; line-height: 1.4;
+}
+.coming-up:active { opacity: 0.8; }
+.cu-item { white-space: nowrap; }
+.bday { align-content: center; gap: 2px; }
+.bday.past { color: var(--muted); }
+.bdots { display: flex; gap: 3px; justify-content: center; }
+.bdots i, .cal-key .b-out, .cal-key .b-in, .cal-key .b-save { width: 6px; height: 6px; border-radius: 50%; }
+.b-out { background: var(--danger); }
+.b-in { background: var(--income); }
+.b-save { background: var(--accent); }
+.amt.b-save-t { color: var(--accent); }
+.bills-day .row:active { opacity: 1; }
+
+/* Entries: search, filters, split */
+.search-bar { display: flex; gap: 8px; margin-top: 12px; }
+.search-bar .field { flex: 1; min-width: 0; }
+.search-bar .btn { width: auto; flex: none; margin: 0; padding: 0 16px; min-height: 50px; }
+.search-bar .btn.on { color: var(--accent); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.more-btn { margin-top: 16px; }
+.split-tag {
+  display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 8px; vertical-align: 2px;
+  background: #2b2946; color: #b9b4f3; font-size: 12px; font-weight: 600;
+}
+.split-group { padding: 8px 0 2px; }
+.split-head { display: flex; align-items: center; gap: 8px; margin: 0; min-height: 32px; font-size: 15px; color: var(--muted); }
+.split-head .split-tag { margin-left: 0; }
+.split-head span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.split-head .amt { color: var(--text); font-size: 15px; }
+.split-head .amt.inc { color: var(--income); }
+.split-parts { margin-left: 14px; padding-left: 12px; border-left: 2px solid #2b2946; }
+.split-group + li, li + .split-group { border-top: 1px solid #262626; }
+.split { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 8px; }
+.split[hidden], .split-row[hidden] { display: none; }
+.split-row { display: grid; grid-template-columns: 1fr 7.5em; gap: 8px; }
+.split-left { margin: 2px 0 0; min-height: 22px; font-size: 15px; color: var(--muted); }
+.split-left.done { color: var(--income); }
+.split-left.over { color: var(--warning); }
+
+/* Import from bank */
+.imp-steps { margin: 16px 0 0; padding-left: 22px; color: #c8c8c8; line-height: 1.5; }
+.imp-steps li + li { margin-top: 4px; }
+.imp-file { padding: 12px 14px; min-height: 50px; }
+.imp-file::file-selector-button {
+  min-height: 36px; margin-right: 12px; padding: 0 14px; border: 0; border-radius: 10px;
+  background: var(--accent); color: #fff; font: inherit; font-weight: 600;
+}
+.imp-paste summary { min-height: 44px; display: flex; align-items: center; color: #a9a3f0; cursor: pointer; }
+.imp-text { min-height: 120px; padding: 12px 14px; font-family: ui-monospace, monospace; font-size: 16px; resize: vertical; }
+.imp-page .warn { color: var(--warning); }
+.imp-read .lab { margin-top: 4px; }
+.imp-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 12px; }
+.imp-page .imp-choice .btn { margin: 0; min-height: 48px; font-size: 16px; }
+.imp-choice .btn.on { border: 1.5px solid var(--accent); background: #2b2946; }
+.imp-row {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center;
+  column-gap: 8px; row-gap: 6px; padding: 10px 0;
+}
+.imp-row.off .row-text, .imp-row.off .amt { opacity: 0.55; }
+.imp-tick { display: grid; place-items: center; width: 44px; height: 44px; }
+.imp-tick input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.imp-row .imp-cat { grid-column: 2 / 4; min-height: 44px; }
+.imp-row small.imp-flag { color: var(--warning); }
+.imp-errors summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.imp-bar {
+  position: sticky; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); z-index: 5;
+  padding: 10px 0 8px; background: linear-gradient(transparent, var(--bg) 30%);
+}
+.imp-page .imp-bar .btn { margin-top: 0; }
+
+/* More: grouped rows */
+.more-h { margin: 22px 0 2px; font-size: 14px; font-weight: 500; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.more-group + form { margin-top: 24px; }
+
+/* Progress: weekly challenges and the household streak board */
+.challenges { list-style: none; margin: 0; padding: 0; }
+.challenges li + li { border-top: 1px solid #262626; }
+.chal { display: block; padding: 12px 0; color: inherit; text-decoration: none; min-height: 44px; }
+a.chal:active { opacity: 0.7; }
+.chal small { display: block; margin-top: 6px; font-size: 14px; color: var(--muted); }
+.chal-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0; }
+.chal-top strong { font-weight: 500; font-size: 17px; min-width: 0; overflow-wrap: anywhere; }
+.chal-st { flex: none; font-style: normal; font-size: 14px; color: var(--muted); }
+.chal-st.st-won { color: var(--income); font-weight: 600; }
+.chal-st.st-missed, .chal-st.st-lost { color: var(--danger); }
+.sub-h { margin: 18px 0 4px; font-size: 15px; font-weight: 600; color: var(--muted); }
+.challenge-form:has(input[name='kind'][value='no_spend_days']:checked) .f-cat,
+.challenge-form:has(input[name='kind'][value='log_every_day']:checked) .f-cat,
+.challenge-form:not(:has(input[name='kind'][value='under_amount']:checked)) .f-amount,
+.challenge-form:not(:has(input[name='kind'][value='no_spend_days']:checked)) .f-days { display: none; }
+.board { list-style: none; margin: 0; padding: 0; }
+.board-row { display: flex; align-items: center; gap: 12px; min-height: 52px; }
+.board-row + .board-row { border-top: 1px solid #262626; }
+.board-row.me .board-name { color: var(--accent); }
+.board-name { flex: 1; min-width: 0; font-size: 17px; overflow-wrap: anywhere; }
+.board-name small { color: var(--muted); font-size: 14px; }
+.board-num { width: 52px; flex: none; display: flex; flex-direction: column; align-items: flex-end; }
+.board-num strong { font-size: 19px; font-weight: 600; }
+.board-num small { font-size: 13px; color: var(--muted); }
+.text-link.inline { display: inline; padding: 0; }
+
+/* Home: this week's challenges */
+.chal-card {
+  display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 12px 16px; border-radius: 14px;
+  background: var(--surface); color: var(--text); text-decoration: none; font-size: 15px;
+}
+.chal-card:active { opacity: 0.8; }
+.chal-card-h { font-size: 14px; color: var(--muted); }
+.chal-line { display: flex; justify-content: space-between; gap: 10px; }
+.chal-line > span { min-width: 0; overflow-wrap: anywhere; }
+
+/* Year in review */
+.so-far { font-size: 14px; font-weight: 500; color: var(--muted); }

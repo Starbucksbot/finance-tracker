@@ -1,0 +1,18 @@
+<div class="sheet-head">
+  <h2><%= challenge.title %></h2>
+  <a class="icon-btn" href="/progress" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<p class="chal-top"><span class="muted"><%= challenge.days %></span><em class="chal-st st-<%= challenge.state %>"><%= challenge.status %></em></p>
+<progress class="prog <%= challenge.bar %>" max="<%= challenge.max %>" value="<%= challenge.value %>" aria-hidden="true"></progress>
+<p class="hint"><%= challenge.label %></p>
+<% if (challenge.state === 'missed') { %>
+  <p class="note">This one is missed. It ends on Sunday; stop it to make room for another.</p>
+<% } %>
+<% if (active) { %>
+  <form method="post" action="/challenges/<%= challenge.id %>/cancel" hx-post="/challenges/<%= challenge.id %>/cancel"
+        hx-target="#challenges-view" hx-swap="outerHTML" class="sheet-form tight">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <button type="submit" class="btn btn-danger">Stop this challenge</button>
+    <a class="btn btn-secondary" href="/progress" data-close-sheet>Keep going</a>
+  </form>
+<% } %>

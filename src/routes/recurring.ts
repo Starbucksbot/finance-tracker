@@ -43,7 +43,7 @@ interface Values {
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 /** "Groceries", or "Add to Rainy day" for a deposit rule. */
-const ruleTitle = (r: RecurringRule): string =>
+export const ruleTitle = (r: Pick<RecurringRule, 'kind' | 'accountName' | 'categoryName'>): string =>
   r.kind === 'deposit' ? `Add to ${r.accountName ?? 'savings'}` : (r.categoryName ?? 'Entry');
 
 export function recurringRouter(ctx: RouteCtx): Router {

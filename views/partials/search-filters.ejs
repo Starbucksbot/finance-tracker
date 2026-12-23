@@ -1,0 +1,40 @@
+<div class="sheet-head">
+  <h2>Filters</h2>
+  <a class="icon-btn" href="<%= closeHref %>" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<%# A plain GET form: applying it loads the results page, so the URL holds every filter. %>
+<form method="get" action="/entries/search" class="sheet-form">
+  <% if (values.q.trim()) { %><input type="hidden" name="q" value="<%= values.q.trim() %>"><% } %>
+
+  <fieldset class="seg">
+    <legend class="sr-only">Type</legend>
+    <label><input type="radio" name="kind" value=""<%= values.kind !== 'expense' && values.kind !== 'income' ? ' checked' : '' %>><span>All</span></label>
+    <label><input type="radio" name="kind" value="expense"<%= values.kind === 'expense' ? ' checked' : '' %>><span>Expenses</span></label>
+    <label><input type="radio" name="kind" value="income"<%= values.kind === 'income' ? ' checked' : '' %>><span>Income</span></label>
+  </fieldset>
+
+  <p class="lab">Categories</p>
+  <div class="chips" role="group" aria-label="Categories">
+    <% categories.forEach(function (c) { %>
+      <label class="chip cat-<%= c.id %>">
+        <input type="checkbox" name="cat" value="<%= c.id %>"<%= values.cat.includes(String(c.id)) ? ' checked' : '' %>>
+        <span><i class="dot"></i><%= c.name %><% if (c.archived) { %> (hidden)<% } %></span>
+      </label>
+    <% }); %>
+  </div>
+
+  <p class="lab">Amount</p>
+  <div class="pair">
+    <input class="field" name="min" inputmode="decimal" autocomplete="off" placeholder="At least" aria-label="Smallest amount" value="<%= values.min %>">
+    <input class="field" name="max" inputmode="decimal" autocomplete="off" placeholder="At most" aria-label="Largest amount" value="<%= values.max %>">
+  </div>
+
+  <p class="lab">Dates</p>
+  <div class="pair">
+    <input class="field" type="date" name="from" aria-label="From date" value="<%= values.from %>">
+    <input class="field" type="date" name="to" aria-label="To date" value="<%= values.to %>">
+  </div>
+
+  <button type="submit" class="btn btn-primary">Show results</button>
+  <a class="btn btn-secondary" href="<%= clearUrl %>">Clear filters</a>
+</form>

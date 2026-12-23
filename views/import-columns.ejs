@@ -1,0 +1,56 @@
+<%- include('partials/head', { title, csrf }) %>
+<main class="page has-nav">
+  <a class="back" href="/import"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Import</a>
+  <h1>Pick the columns</h1>
+  <% if (batch.fileName) { %><p class="muted"><%= batch.fileName %></p><% } %>
+  <% if (firstTime) { %>
+    <p class="note">The app couldn't tell which column is which in this file. Say once which ones hold the date, the description and the amount; it's remembered for this bank's next file.</p>
+  <% } %>
+  <% if (error) { %><p class="msg msg-error" role="alert"><%= error %></p><% } %>
+
+  <section class="panel" aria-labelledby="h-cols">
+    <h2 id="h-cols">What's in the file</h2>
+    <ul class="rows imp-cols">
+      <% columns.forEach(function (c) { %>
+        <li class="row">
+          <span class="row-text">
+            <strong>Column <%= c.index + 1 %><%= c.header ? ': ' + c.header : '' %></strong>
+            <small><%= c.samples.filter(function (s) { return s !== ''; }).join(' · ') || 'empty' %></small>
+          </span>
+        </li>
+      <% }); %>
+    </ul>
+  </section>
+
+  <% const label = function (c) { return 'Column ' + (c.index + 1) + (c.header ? ': ' + c.header : (c.samples[0] ? ' (' + c.samples[0] + ')' : '')); }; %>
+  <% const pick = function (name, text, required, hint) { %>
+    <div>
+      <label class="lab" for="col-<%= name %>"><%= text %></label>
+      <select class="field" id="col-<%= name %>" name="<%= name %>"<%= required ? ' required' : '' %><% if (hint) { %> aria-describedby="col-<%= name %>-hint"<% } %>>
+        <option value=""><%= required ? 'Choose a column' : 'None' %></option>
+        <% columns.forEach(function (c) { %>
+          <option value="<%= c.index %>"<%= String(c.index) === current[name] ? ' selected' : '' %>><%= label(c) %></option>
+        <% }); %>
+      </select>
+      <% if (hint) { %><p class="hint" id="col-<%= name %>-hint"><%= hint %></p><% } %>
+    </div>
+  <% }; %>
+
+  <form method="post" action="/import/<%= batch.id %>/columns" class="stack">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <% pick('date', 'Date', true, ''); %>
+    <% pick('description', 'Description', true, 'The shop, payee or details.'); %>
+    <% pick('description2', 'Second description', false, 'Optional: added after the first one.'); %>
+    <% pick('amount', 'Amount', false, 'One column with money out and in (signs or DR/CR tell them apart). Or leave it at None and pick the two below.'); %>
+    <% pick('debit', 'Money out (debit)', false, ''); %>
+    <% pick('credit', 'Money in (credit)', false, ''); %>
+    <% pick('type', 'Type (DR / CR)', false, 'Optional: a column that says Debit or Credit.'); %>
+    <button type="submit" class="btn btn-primary">Use these columns</button>
+  </form>
+  <form method="post" action="/import/<%= batch.id %>/cancel">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <button type="submit" class="btn btn-link">Cancel import</button>
+  </form>
+</main>
+<%- include('partials/nav') %>
+<%- include('partials/foot') %>

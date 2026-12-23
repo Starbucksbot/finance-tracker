@@ -1,0 +1,92 @@
+<%- include('partials/head', { title, csrf }) %>
+<main class="page has-nav">
+  <a class="back" href="/more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>More</a>
+  <header class="month-bar">
+    <% if (prev) { %>
+      <a class="step" href="/year?year=<%= prev %>" aria-label="Previous year"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
+    <% } else { %>
+      <span class="step off" aria-hidden="true"></span>
+    <% } %>
+    <h1><%= year %> in review<% if (soFar) { %> <small class="so-far">so far</small><% } %></h1>
+    <% if (next) { %>
+      <a class="step" href="/year?year=<%= next %>" aria-label="Next year"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <% } else { %>
+      <span class="step off" aria-hidden="true"></span>
+    <% } %>
+  </header>
+
+  <% if (!entries) { %>
+    <p class="muted pad">Nothing logged in <%= year %>.</p>
+  <% } %>
+
+  <div class="cards">
+    <div class="card"><small>Income</small><strong class="inc"><%= money(incomeCents) %></strong></div>
+    <div class="card"><small>Spent</small><strong><%= money(spentCents) %></strong></div>
+    <div class="card"><small>Saved</small><strong class="<%= savedCents < 0 ? 'neg' : 'inc' %>"><%= savedCents < 0 ? '−' + money(-savedCents) : money(savedCents) %></strong></div>
+    <div class="card"><small>Savings rate</small><strong><%= savingsRatePct === null ? '—' : savingsRatePct + '%' %></strong></div>
+  </div>
+
+  <ul class="recap-list">
+    <li>
+      <small>Best month</small>
+      <% if (best) { %>
+        <strong><%= bestTitle %></strong><span><%= best.leftCents < 0 ? money(-best.leftCents) + ' more spent than came in' : money(best.leftCents) + ' left over' %></span>
+      <% } else { %>
+        <strong>—</strong>
+      <% } %>
+    </li>
+    <% if (toughest) { %>
+      <li>
+        <small>Toughest month</small>
+        <strong><%= toughestTitle %></strong><span><%= toughest.leftCents < 0 ? money(-toughest.leftCents) + ' more spent than came in' : money(toughest.leftCents) + ' left over' %></span>
+      </li>
+    <% } %>
+    <li>
+      <small>Biggest single expense</small>
+      <% if (biggest) { %>
+        <strong><%= money(biggest.amountCents) %></strong><span><%= biggest.note || biggest.categoryName || 'Expense' %> · <%= biggest.when %></span>
+      <% } else { %>
+        <strong>No spending</strong>
+      <% } %>
+    </li>
+    <li><small>Longest streak</small><strong><%= longestStreak %> <%= longestStreak === 1 ? 'day' : 'days' %></strong></li>
+    <li><small>No-spend days</small><strong><%= noSpendDays %></strong></li>
+    <li><small>Entries logged</small><strong><%= entries %></strong></li>
+    <li><small>Challenges won</small><strong><%= challengesWon %></strong></li>
+  </ul>
+
+  <section class="panel" aria-labelledby="h-ytop">
+    <h2 id="h-ytop">Top categories</h2>
+    <% if (!top.length) { %>
+      <p class="muted pad">No spending in <%= year %>.</p>
+    <% } else { %>
+      <ul class="legend">
+        <% top.forEach(function (t) { %>
+          <li class="cat-<%= t.categoryId %>">
+            <div class="lrow"><i class="dot" aria-hidden="true"></i><span><%= t.name %></span><b><%= money(t.cents) %></b></div>
+            <progress class="share" max="100" value="<%= t.bar %>" aria-hidden="true"></progress>
+          </li>
+        <% }); %>
+      </ul>
+    <% } %>
+  </section>
+
+  <section class="panel" aria-labelledby="h-ybadges">
+    <h2 id="h-ybadges">Badges from <%= year %></h2>
+    <% if (!badges.length) { %>
+      <p class="muted pad">No badges this year.</p>
+    <% } else { %>
+      <ul class="badges">
+        <% badges.forEach(function (b) { %>
+          <li class="badge">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="6"/><path d="m8.5 14-1.5 7 5-3 5 3-1.5-7"/></svg>
+            <span class="row-text"><strong><%= b.name %></strong><small><%= b.description %></small></span>
+          </li>
+        <% }); %>
+      </ul>
+    <% } %>
+  </section>
+  <p class="note">Saved is what you added to savings and investments minus what you took out. Best and toughest months compare income minus spending.</p>
+</main>
+<%- include('partials/nav') %>
+<%- include('partials/foot') %>

@@ -1,8 +1,14 @@
 <%# Home: the streak chip (→ /progress), "Nothing spent today" while today has nothing yet, and
-    last month's recap on days 1–7 until it's opened. %>
+    last month's recap on days 1–7 until it's opened, the year in review Dec 26 – Jan 31 until it's opened. %>
 <% if (recapMonth) { %>
   <a class="recap-banner" href="/recap?month=<%= recapMonth %>">
     <span>Your <%= recapTitle %> recap is ready</span>
+    <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+  </a>
+<% } %>
+<% if (locals.yearBanner) { %>
+  <a class="recap-banner" href="/year?year=<%= yearBanner %>">
+    <span>Your <%= yearBanner %> in review is ready</span>
     <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
   </a>
 <% } %>

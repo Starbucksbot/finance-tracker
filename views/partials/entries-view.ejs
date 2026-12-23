@@ -6,6 +6,11 @@
     <a class="step" href="/entries?month=<%= next %>" aria-label="Next month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
   </header>
 
+  <form class="search-bar" method="get" action="/entries/search" role="search">
+    <input class="field" type="search" name="q" maxlength="100" placeholder="Search notes and categories" aria-label="Search entries" enterkeyhint="search" autocomplete="off">
+    <a class="btn btn-secondary" href="/entries/search/filters" hx-get="/entries/search/filters" hx-target="#sheet-body">Filters</a>
+  </form>
+
   <div class="sum">
     <div><small>Spent</small><strong><%= money(totals.spentCents) %></strong></div>
     <div><small>Income</small><strong class="inc"><%= money(totals.incomeCents) %></strong></div>
@@ -18,24 +23,6 @@
     </div>
   <% } %>
 
-  <% groups.forEach(function (g) { %>
-    <h2 class="day"><%= g.label %></h2>
-    <ul class="rows">
-      <% g.entries.forEach(function (e) { %>
-        <li>
-          <a class="row" href="/entries/<%= e.id %>/edit?month=<%= month %>"
-             hx-get="/entries/<%= e.id %>/edit?month=<%= month %>" hx-target="#sheet-body">
-            <span class="av cat-<%= e.categoryId %>" aria-hidden="true"><%= Array.from(e.categoryName)[0].toUpperCase() %></span>
-            <span class="row-text">
-              <strong><%= e.categoryName %><% if (e.recurringId) { %><%- include('repeat-icon') %><% } %></strong>
-              <% if (e.note) { %><small><%= e.note %></small><% } %>
-            </span>
-            <% const inc = e.categoryKind === 'income'; %>
-            <span class="amt<%= inc ? ' inc' : '' %>"><%= inc ? '+' : '' %><%= money(e.amountCents) %></span>
-          </a>
-        </li>
-      <% }); %>
-    </ul>
-  <% }); %>
+  <%- include('entry-rows', { groups, editQuery: 'month=' + month }) %>
 
 </div>

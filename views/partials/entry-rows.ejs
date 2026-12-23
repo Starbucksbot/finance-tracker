@@ -1,0 +1,32 @@
+<%# Day groups of entry rows (Entries page and search). `editQuery`: what the edit link carries
+    ("month=2026-03" or "back=…"). The parts of a split that sit together get one heading with
+    their total; a part on its own shows a "Split" tag. %>
+<% const rowOf = function (e, tagged) { %>
+  <% const href = '/entries/' + e.id + '/edit?' + editQuery; %>
+  <a class="row" href="<%= href %>" hx-get="<%= href %>" hx-target="#sheet-body">
+    <span class="av cat-<%= e.categoryId %>" aria-hidden="true"><%= Array.from(e.categoryName)[0].toUpperCase() %></span>
+    <span class="row-text">
+      <strong><%= e.categoryName %><% if (e.recurringId) { %><%- include('repeat-icon') %><% } %><% if (tagged) { %> <span class="split-tag">Split</span><% } %></strong>
+      <% if (e.note) { %><small><%= e.note %></small><% } %>
+    </span>
+    <% const inc = e.categoryKind === 'income'; %>
+    <span class="amt<%= inc ? ' inc' : '' %>"><%= inc ? '+' : '' %><%= money(e.amountCents) %></span>
+  </a>
+<% }; %>
+<% groups.forEach(function (g) { %>
+  <% if (g.label) { %><h2 class="day"><%= g.label %></h2><% } %>
+  <ul class="rows">
+    <% g.items.forEach(function (it) { %>
+      <% if (it.splitId && it.entries.length > 1) { %>
+        <li class="split-group">
+          <p class="split-head"><span class="split-tag">Split</span><span><%= it.entries[0].note %></span><span class="amt<%= it.entries[0].categoryKind === 'income' ? ' inc' : '' %>"><%= money(it.totalCents) %></span></p>
+          <ul class="rows split-parts" aria-label="Parts of this split">
+            <% it.entries.forEach(function (e) { %><li><% rowOf(e, false); %></li><% }); %>
+          </ul>
+        </li>
+      <% } else { %>
+        <li><% rowOf(it.entries[0], Boolean(it.splitId)); %></li>
+      <% } %>
+    <% }); %>
+  </ul>
+<% }); %>

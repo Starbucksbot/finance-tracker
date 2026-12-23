@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createRepo } from '../src/db/repo.js';
-import { signIn } from './helpers.js';
+import { addUser, signIn } from './helpers.js';
 
 async function setup() {
   const s = await signIn();
@@ -121,41 +121,149 @@ describe('set and clear', () => {
   });
 });
 
-describe('copy last month', () => {
-  it('copies only missing limits and says how many', async () => {
-    const { post, repo, id } = await setup();
-    repo.setBudget(id('Rent'), '2026-02', 100000);
-    repo.setBudget(id('Groceries'), '2026-02', 30000);
-    repo.setBudget(id('Rent'), '2026-03', 111111);
-    const res = await post('/budgets/copy', { month: '2026-03' }, true);
-    expect(res.text).toContain('Copied 1 limit from February.');
-    const rows = repo.budgetProgress('2026-03');
-    expect(rows.find((r) => r.categoryId === id('Rent'))?.limitCents).toBe(111111);
-    expect(rows.find((r) => r.categoryId === id('Groceries'))?.limitCents).toBe(30000);
-    const again = await post('/budgets/copy', { month: '2026-03' }, true);
-    expect(again.text).toContain('Nothing new to copy from February.');
+describe('standing budgets (carry forward)', () => {
+  it('a limit set in one month holds for the months after, not before', async () => {
+    const { setLimit, get, repo, id, spend } = await setup();
+    expect((await setLimit('Rent', '1,000', '2026-03')).status).toBe(303);
+    const limit = (m: string) => repo.budgetProgress(m).find((r) => r.categoryId === id('Rent'))?.limitCents;
+    expect(limit('2026-02')).toBeNull();
+    expect(limit('2026-03')).toBe(100000);
+    expect(limit('2026-07')).toBe(100000);
+    expect(limit('2027-01')).toBe(100000); // across a year end
+    spend('2026-05-03', 30000, 'Rent');
+    const may = (await get('/budgets?month=2026-05')).text;
+    expect(may).toContain('On track: $700.00 left');
+    expect(may).not.toContain('No budgets for May 2026 yet');
+    expect(may).not.toContain('Applies from'); // inherited, not set in May
+    expect((await get('/budgets?month=2026-03')).text).toContain('Applies from March 2026 on');
   });
 
-  it('no-JS copy redirects with a notice', async () => {
+  it('a change applies from its month on; earlier months keep their own', async () => {
+    const { setLimit, repo, id } = await setup();
+    await setLimit('Rent', '1000', '2026-03');
+    await setLimit('Rent', '1200', '2026-06');
+    const limit = (m: string) => repo.budgetProgress(m).find((r) => r.categoryId === id('Rent'))?.limitCents;
+    expect([limit('2026-03'), limit('2026-05'), limit('2026-06'), limit('2026-09')]).toEqual([100000, 100000, 120000, 120000]);
+    // the same value as the one in force before: no duplicate row is stored
+    await setLimit('Rent', '1000', '2026-06');
+    expect(limit('2026-09')).toBe(100000);
+    expect(repo.budgetProgress('2026-06').find((r) => r.categoryId === id('Rent'))?.limitFrom).toBe('2026-03');
+  });
+
+  it('"Applies from" shows only in the month a value starts, not in months that repeat it', async () => {
+    const { get, repo, id, db } = await setup();
+    const rent = id('Rent');
+    // rows that repeat the value before them (e.g. kept from "Copy last month")
+    const insert = db.prepare('INSERT INTO budgets (category_id, month, limit_cents) VALUES (?, ?, ?)');
+    for (const m of ['2026-01', '2026-02', '2026-03']) insert.run(rent, m, 100000);
+    const hint = async (m: string) => (await get(`/budgets?month=${m}`)).text.includes('Applies from');
+    expect([await hint('2026-01'), await hint('2026-02'), await hint('2026-03')]).toEqual([true, false, false]);
+    expect(repo.budgetProgress('2026-03').find((r) => r.categoryId === rent)?.limitFrom).toBe('2026-01');
+    // January raised to match February's own row: February no longer starts anything
+    repo.setBudget(rent, '2026-02', 200000);
+    expect(await hint('2026-02')).toBe(true);
+    repo.setBudget(rent, '2026-01', 200000);
+    expect([await hint('2026-01'), await hint('2026-02')]).toEqual([true, false]);
+  });
+
+  it('Remove limit removes it from that month on (a NULL row), earlier months keep theirs', async () => {
+    const { setLimit, post, get, repo, id, db } = await setup();
+    await setLimit('Rent', '1000', '2026-03');
+    const res = await post('/budgets', { categoryId: String(id('Rent')), month: '2026-05', action: 'clear' });
+    expect(res.status).toBe(303);
+    const limit = (m: string) => repo.budgetProgress(m).find((r) => r.categoryId === id('Rent'))?.limitCents;
+    expect([limit('2026-04'), limit('2026-05'), limit('2026-12')]).toEqual([100000, null, null]);
+    expect(db.prepare('SELECT month, limit_cents AS l FROM budgets ORDER BY month').all())
+      .toEqual([{ month: '2026-03', l: 100000 }, { month: '2026-05', l: null }]);
+    expect((await get('/budgets?month=2026-08')).text).toContain('No budgets for August 2026 yet');
+    // setting it again later starts a new standing limit
+    await setLimit('Rent', '900', '2026-10');
+    expect([limit('2026-09'), limit('2026-10'), limit('2027-02')]).toEqual([null, 90000, 90000]);
+  });
+
+  it('archiving a category ends its standing limit after this month', async () => {
+    const { setLimit, post, repo, id } = await setup();
+    const rent = id('Rent');
+    await setLimit('Rent', '1000', '2026-01');
+    expect((await post(`/categories/${rent}/archive`, {})).status).toBeLessThan(400);
+    expect(repo.getCategory(rent)?.archived).toBe(true);
+    const limit = (m: string) => repo.budgetProgress(m).find((r) => r.categoryId === rent)?.limitCents ?? null;
+    expect(limit('2026-01')).toBe(100000);
+    expect(limit('2100-01')).toBeNull();
+  });
+
+  it('Copy last month is gone', async () => {
     const { post, get, repo, id } = await setup();
     repo.setBudget(id('Rent'), '2026-02', 100000);
-    const res = await post('/budgets/copy', { month: '2026-03' });
-    expect(res.headers['location']).toBe('/budgets?month=2026-03&copied=1');
-    expect((await get('/budgets?month=2026-03&copied=1')).text).toContain('Copied 1 limit from February.');
+    expect((await post('/budgets/copy', { month: '2026-03' }, true)).status).toBe(404);
+    expect((await get('/budgets?month=2026-03')).text).not.toMatch(/Copy [A-Za-z]+'s budgets/);
   });
 
-  it('empty month: big copy button only when last month has budgets', async () => {
-    const { get, repo, id } = await setup();
-    expect((await get('/budgets?month=2026-03')).text).not.toContain("Copy February's budgets");
-    repo.setBudget(id('Rent'), '2026-02', 100000);
-    const html = (await get('/budgets?month=2026-03')).text;
-    expect(html).toContain('No budgets for March 2026 yet');
-    expect(html).toContain("Copy February's budgets");
+  it("another person's category can't be budgeted or rolled over", async () => {
+    const s = await setup();
+    const other = addUser(s.db, 'sam');
+    const theirs = createRepo(s.db, other);
+    const theirRent = theirs.listCategories().find((c) => c.name === 'Rent')!.id;
+    const res = await s.post('/budgets', { categoryId: String(theirRent), month: '2026-03', limit: '5', rollover: '1' });
+    expect(res.status).toBe(400);
+    expect(s.db.prepare('SELECT COUNT(*) AS n FROM budgets').get()).toEqual({ n: 0 });
+    expect(s.db.prepare('SELECT rollover_from AS r FROM categories WHERE id = ?').get(theirRent)).toEqual({ r: null });
+    expect((await s.get(`/budgets/${theirRent}/edit?month=2026-03`, true)).status).toBe(404);
+  });
+});
+
+describe('rollover', () => {
+  it('the edit form has the toggle; ticking it turns rollover on from the shown month', async () => {
+    const { get, post, repo, id, spend, db } = await setup();
+    const form = (await get(`/budgets/${id('Groceries')}/edit?month=2026-03`, true)).text;
+    expect(form).toContain('name="rollover" value="1"');
+    expect(form).toContain("Roll over what's left");
+    expect(form).toContain('Going over never lowers next month.');
+    expect(form).not.toContain('value="1" checked');
+    await post('/budgets', { categoryId: String(id('Groceries')), month: '2026-03', limit: '200', rollover: '1' });
+    expect(db.prepare('SELECT rollover_from AS r FROM categories WHERE id = ?').get(id('Groceries'))).toEqual({ r: '2026-03' });
+    spend('2026-03-10', 16500, 'Groceries'); // $35 left
+    const april = (await get('/budgets?month=2026-04')).text;
+    expect(april).toContain('Limit $200.00 + $35.00 from last month');
+    expect(april).toContain('On track: $235.00 left');
+    const row = repo.budgetProgress('2026-04').find((r) => r.categoryId === id('Groceries'));
+    expect(row).toMatchObject({ limitCents: 20000, carryCents: 3500, availableCents: 23500, rolloverFrom: '2026-03' });
+    expect((await get(`/budgets/${id('Groceries')}/edit?month=2026-04`, true)).text).toContain('value="1" checked');
+    // March itself carries nothing in
+    expect((await get('/budgets?month=2026-03')).text).not.toContain('from last month');
   });
 
-  it('copies across a year boundary', async () => {
-    const { post, repo, id } = await setup();
-    repo.setBudget(id('Rent'), '2025-12', 100000);
-    expect((await post('/budgets/copy', { month: '2026-01' }, true)).text).toContain('Copied 1 limit from December.');
+  it('saving without the tick turns it off; status uses what is available', async () => {
+    const { post, repo, id, spend, db } = await setup();
+    await post('/budgets', { categoryId: String(id('Groceries')), month: '2026-03', limit: '100', rollover: '1' });
+    spend('2026-04-02', 11000, 'Groceries'); // $110 of $100 + $100 carried
+    expect(repo.budgetProgress('2026-04').find((r) => r.categoryId === id('Groceries'))).toMatchObject({ availableCents: 20000, status: 'ok' });
+    await post('/budgets', { categoryId: String(id('Groceries')), month: '2026-04', limit: '100' });
+    expect(db.prepare('SELECT rollover_from AS r FROM categories WHERE id = ?').get(id('Groceries'))).toEqual({ r: null });
+    expect(repo.budgetProgress('2026-04').find((r) => r.categoryId === id('Groceries'))).toMatchObject({ carryCents: 0, availableCents: 10000, status: 'over' });
+  });
+
+  it('saving a limit in a month before rollover starts leaves the later rollover alone', async () => {
+    const { post, get, repo, id, spend, db } = await setup();
+    const g = id('Groceries');
+    await post('/budgets', { categoryId: String(g), month: '2026-03', limit: '100', rollover: '1' });
+    spend('2026-03-05', 6000, 'Groceries'); // $40 left, carried into April
+    // the box shows unticked in February (rollover isn't on there yet) ...
+    expect((await get(`/budgets/${g}/edit?month=2026-02`, true)).text).not.toContain('value="1" checked');
+    // ... so saving February without the tick must not erase March's rollover
+    expect((await post('/budgets', { categoryId: String(g), month: '2026-02', limit: '80' })).status).toBe(303);
+    expect(db.prepare('SELECT rollover_from AS r FROM categories WHERE id = ?').get(g)).toEqual({ r: '2026-03' });
+    expect(repo.budgetProgress('2026-04').find((r) => r.categoryId === g)).toMatchObject({ carryCents: 4000, availableCents: 14000 });
+    // ticking it in an earlier month starts it from there
+    await post('/budgets', { categoryId: String(g), month: '2026-02', limit: '80', rollover: '1' });
+    expect(db.prepare('SELECT rollover_from AS r FROM categories WHERE id = ?').get(g)).toEqual({ r: '2026-02' });
+    // ticked again in a later month: the earlier start is kept
+    await post('/budgets', { categoryId: String(g), month: '2026-04', limit: '100', rollover: '1' });
+    expect(db.prepare('SELECT rollover_from AS r FROM categories WHERE id = ?').get(g)).toEqual({ r: '2026-02' });
+  });
+
+  it('rollover value must be 1 or missing', async () => {
+    const { post, id } = await setup();
+    expect((await post('/budgets', { categoryId: String(id('Groceries')), month: '2026-03', limit: '100', rollover: 'yes' })).status).toBe(400);
   });
 });

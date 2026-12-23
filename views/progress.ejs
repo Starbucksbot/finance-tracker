@@ -22,6 +22,26 @@
     </form>
   <% } %>
 
+  <%- include('partials/challenges-view') %>
+
+  <% if (shareStreak) { %>
+    <section class="panel" aria-labelledby="h-board">
+      <h2 id="h-board">Household streaks</h2>
+      <ul class="board">
+        <% board.forEach(function (p) { %>
+          <li class="board-row<%= p.me ? ' me' : '' %>">
+            <span class="board-name"><%= p.name %><% if (p.me) { %> <small>(you)</small><% } %></span>
+            <span class="board-num"><strong><%= p.current %></strong><small>now</small></span>
+            <span class="board-num"><strong><%= p.longest %></strong><small>best</small></span>
+          </li>
+        <% }); %>
+      </ul>
+      <p class="note">Only people who chose to show their streak are here, and only the streak numbers. Change it in <a class="text-link inline" href="/settings#streaks">Settings</a>.</p>
+    </section>
+  <% } else { %>
+    <p class="note">Want to see everyone's streaks? Turn on <a class="text-link inline" href="/settings#streaks">Show my streak to the others</a>. Only people who turn it on see the board.</p>
+  <% } %>
+
   <section class="panel" aria-labelledby="h-cal">
     <div class="month-bar cal-bar">
       <a class="step" href="/progress?month=<%= prev %>" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
@@ -81,5 +101,6 @@
     </section>
   <% } %>
 </main>
+<%- include('partials/sheet') %>
 <%- include('partials/nav') %>
 <%- include('partials/foot') %>

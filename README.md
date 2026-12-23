@@ -17,12 +17,15 @@ anywhere, and you don't have to open any ports on the router.
 | Screen | What's on it |
 |---|---|
 | Overview | For the month you pick: income, spending, what's left over, a breakdown by category, and the last 12 months as bars you can tap |
-| Entries | Add, edit or delete entries (it asks first before deleting). The category list follows whether you picked Expense or Income |
-| Budgets | A monthly limit for each spending category, with a bar that goes green under 80 %, amber up to 100 % and red past it. "Copy last month" brings the old limits forward |
+| Entries | Add, edit or delete entries (it asks first before deleting). The category list follows whether you picked Expense or Income. Search notes and category names, and filter by type, categories, amount and dates (Filters); the address keeps the search, so Back returns to it. One purchase can be split across 2 to 6 categories (Split on the add form): the parts must add up to the total, each part is its own entry, and editing or deleting one changes that part only. Rows from a bank CSV import aren't split in the preview; split them afterwards by deleting the row and adding it again as a split |
+| Budgets | A monthly limit for each spending category, with a bar that goes green under 80 %, amber up to 100 % and red past it. A limit holds from the month it is set until you change or remove it, and a category can roll over what it did not spend into the next month |
 | Savings | Savings accounts and investments. Give a savings account its APY and interest gets added on the 1st of each month, compounding to the APY over a year. For a 401k or brokerage account you type in the value when you check it, and it shows how much it's up or down. Money you put in or take out here isn't counted as spending or income. Goals show a target, an optional date, and how much a month gets you there |
 | Categories | Add, rename, recolor or hide them. Hiding one doesn't touch its old entries |
+| Import from bank | More → Import from bank: pick the CSV file your bank lets you download (2 MB and 5,000 lines at most). It is read on the phone and sent only to this app. You check every line before anything is added: lines imported before, likely duplicates of entries you typed (same type and amount within 3 days) and transfers start unticked; you can flip the date order or the sign, or pick the columns yourself, and it remembers that bank's layout. A category you change is remembered for that shop next time. Unfinished imports are dropped after 24 hours |
+| Progress | Your streak, the no-spend calendar and badges. Weekly challenges (up to 3 at a time, Monday to Sunday in your time zone): no spending in a category, a category under an amount, a number of no-spend days, or logging every day. Started mid-week, a challenge counts from that day. A win earns a badge. Household streaks: if you turn on "Show my streak to the others" in Settings, you see the names and streaks (current and longest, nothing else) of everyone else who turned it on |
+| Year in review | More → Year in review: income, spending, saved and savings rate for a year, the best and toughest month, top 5 categories, the biggest single expense, the longest streak, no-spend days, badges, challenges won and entries logged. This year shows from Dec 1 ("so far"); Home offers it from Dec 26 to Jan 31 |
 | Export | A CSV for whatever range of months you choose |
-| Settings | Your currency (USD, CAD or EUR) and time zone |
+| Settings | Your currency (USD, CAD or EUR), time zone, whether others see your streak, and notifications |
 
 ## Setup
 
@@ -229,8 +232,9 @@ just swaps the symbol, so a $40 entry turns into €40. Nothing gets converted.
 
 Notifications (Chrome on Android): More, then Settings, then Notifications, then Turn on and
 Allow. Each person picks what they get: a daily reminder at their chosen hour (only if they
-haven't logged anything that day), budget alerts at 80% and 100%, goal milestones and badges,
-the monthly recap on the 1st, and (off by default) a daily list of repeating entries that were
+haven't logged anything that day), budget alerts at 80% and 100%, goal milestones and badges
+(weekly challenges won included), the monthly recap on the 1st (and the year in review on
+Jan 1), and (off by default) a daily list of repeating entries that were
 added. Messages never show balances or amounts, except that last one. Nothing to set up on the
 server: the app makes its own push keys the first time, and it has to be opened through the
 https Funnel address for notifications to work. If they were blocked, the page says how to
