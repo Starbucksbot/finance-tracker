@@ -1,0 +1,20 @@
+<div class="sheet-head">
+  <h2><%= title %></h2>
+  <a class="icon-btn" href="/savings" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<% if (accounts.length) { %>
+  <form method="post" action="/savings/shared/<%= g.id %>/join" hx-post="/savings/shared/<%= g.id %>/join" hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <label class="lab" for="join-account">Count this account</label>
+    <select id="join-account" class="field<%= errors.accountId ? ' has-error' : '' %>" name="accountId" required>
+      <% accounts.forEach(function (a) { %>
+        <option value="<%= a.id %>"<%= String(a.id) === values.accountId ? ' selected' : '' %>><%= a.name %></option>
+      <% }); %>
+    </select>
+    <% if (errors.accountId) { %><p class="msg msg-error" role="alert"><%= errors.accountId %></p><% } %>
+    <p class="hint">Everyone signed in to this app sees the goal's total, not only the people in it. While you're the only one in it, that total is your account's balance: only you see it until a second person joins. With two people in it, each can work out the other's share.</p>
+    <button type="submit" class="btn btn-primary"><%= g.mine ? 'Save' : 'Join' %></button>
+  </form>
+<% } else { %>
+  <p class="note">Add a savings or investment account first, then you can join.</p>
+<% } %>

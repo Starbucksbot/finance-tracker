@@ -1,9 +1,11 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { isSaving, type Activity, type Goal, type MoneyAccount, type MoveError } from '../db/repo.js';
+import { isSaving, type Activity, type Goal, type HouseholdRepo, type MoneyAccount, type MoveError } from '../db/repo.js';
 import { centsToInput, formatRate, parseAmount, parseBalance, parseRate, rateToInput } from '../money.js';
+import { REPEAT_OPTIONS, advance, scheduleFrom } from '../recurring.js';
 import { dayLabel, isDate, isMonth, monthName, monthShort } from '../months.js';
-import { notFound, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
+import { isHtmx, notFound, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
+import { celebrations } from './progress.js';
 
 const MSG = {
   kind: 'Choose Savings or Investment.',
@@ -21,6 +23,7 @@ const MSG = {
   more_than_balance: "That's more than the account holds.",
   no_change: "That's already the balance.",
   before_last_fix: 'You already entered a value on a later date. Use that date or a later one.',
+  repeat: 'Pick how often it repeats.',
 } as const;
 
 type Errors = Partial<Record<string, string>>;
@@ -55,6 +58,8 @@ const note = z.string().trim().max(200);
 const newAccountSchema = z.object({ kind: z.enum(['savings', 'investment']), name, balance: parsed(parseBalance), rate: rateField });
 const editAccountSchema = z.object({ name, rate: rateField });
 const moveSchema = z.object({ amount: parsed(parseAmount), date: z.string().refine(isDate), note });
+/** Add money can repeat ('' = not sent = never). */
+const addSchema = moveSchema.extend({ repeat: z.enum(['', 'never', 'monthly', 'weekly', 'biweekly']) });
 const balanceSchema = z.object({ balance: parsed(parseBalance), date: z.string().refine(isDate), note });
 const goalSchema = z.object({
   name: z.string().trim().max(40),
@@ -91,28 +96,39 @@ function activityLine(a: Activity, accountId: number, kind: MoneyAccount['kind']
   }
 }
 
-export function savingsRouter(ctx: RouteCtx): Router {
+/** What the Savings tab (and its refreshed view after a sheet saves) shows. */
+export function savingsLocals(ctx: RouteCtx, household: HouseholdRepo): Record<string, unknown> {
+  const { repo } = ctx;
+  const today = ctx.today();
+  const o = repo.savingsOverview(today); // adds any interest due on the person's own accounts first
+  const goals = repo.listGoals(today).filter((g) => g.kind === 'save');
+  return {
+    ...o,
+    goals,
+    // everyone sees the list; only totals, names and the viewer's own account
+    shared: household.list(ctx.userId(), today),
+    year: today.slice(0, 4),
+    thisMonth: today.slice(0, 7),
+    monthName: monthName(today.slice(0, 7)),
+    formatRate,
+    /** '2027-12' → 'Dec 2027' */
+    shortMonth: (m: string) => `${monthShort(m)} ${m.slice(0, 4)}`,
+    // goal milestones (own and shared) reached since last time, celebrated once
+    celebrate: celebrations(ctx),
+  };
+}
+
+export function savingsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
   const { repo } = ctx;
   const router = Router();
 
-  const viewLocals = (): Record<string, unknown> => {
-    const today = ctx.today();
-    const o = repo.savingsOverview(today);
-    const goals = repo.listGoals(today).filter((g) => g.kind === 'save');
-    return {
-      ...o,
-      goals,
-      year: today.slice(0, 4),
-      thisMonth: today.slice(0, 7),
-      monthName: monthName(today.slice(0, 7)),
-      formatRate,
-      /** '2027-12' → 'Dec 2027' */
-      shortMonth: (m: string) => `${monthShort(m)} ${m.slice(0, 4)}`,
-    };
-  };
+  const viewLocals = (): Record<string, unknown> => savingsLocals(ctx, household);
 
-  const done = (req: Request, res: Response): void =>
+  // The view is built only when it's sent: building it marks milestones as celebrated.
+  const done = (req: Request, res: Response): void => {
+    if (!isHtmx(req)) return res.redirect(303, '/savings');
     sheetDone(req, res, { view: 'savings-view', locals: viewLocals(), url: '/savings' });
+  };
 
   router.get('/savings', (_req, res) => {
     res.render('savings', { title: 'Savings', tab: 'savings', ...viewLocals() });
@@ -249,25 +265,36 @@ export function savingsRouter(ctx: RouteCtx): Router {
     action: `/savings/accounts/${a.id}/${dir}`,
     values,
     errors,
+    repeatOptions: REPEAT_OPTIONS,
   });
 
   for (const dir of ['add', 'take'] as const) {
     router.get(`/savings/accounts/:id/${dir}`, (req, res) => {
       const a = accountOr404(req, res);
       if (!a || a.archived) return a && notFound(res, 'account');
-      renderSheet(req, res, 'saving-move-form', moveForm(a, dir, { amount: '', date: ctx.today(), note: '' }, {}));
+      renderSheet(req, res, 'saving-move-form', moveForm(a, dir, { amount: '', date: ctx.today(), note: '', repeat: 'never' }, {}));
     });
 
     router.post(`/savings/accounts/:id/${dir}`, (req, res) => {
       const a = accountOr404(req, res);
       if (!a || a.archived) return a && notFound(res, 'account');
       const b = body(req);
-      const values = { amount: str(b['amount']), date: str(b['date']), note: str(b['note']) };
-      const p = moveSchema.safeParse(values);
+      const values = { amount: str(b['amount']), date: str(b['date']), note: str(b['note']), repeat: dir === 'add' ? str(b['repeat']) : '' };
+      const p = addSchema.safeParse(values);
       if (!p.success) return sheetFail(req, res, 'saving-move-form', moveForm(a, dir, values, errorsFrom(p.error.issues)));
       const input = { accountId: a.id, amountCents: p.data.amount, date: p.data.date, note: p.data.note };
       const r = dir === 'add' ? repo.recordDeposit(input, ctx.today()) : repo.recordWithdrawal(input, ctx.today());
       if (!r.ok) return sheetFail(req, res, 'saving-move-form', moveForm(a, dir, values, moveErrors(r.error)));
+      const cadence = p.data.repeat;
+      if (dir === 'add' && cadence !== '' && cadence !== 'never') {
+        // This deposit is the first one; the rule starts at the next date.
+        const schedule = scheduleFrom(cadence, p.data.date);
+        const rule = repo.createRecurring({
+          kind: 'deposit', accountId: a.id, amountCents: p.data.amount, note: p.data.note, ...schedule, nextDate: advance(schedule, p.data.date),
+        });
+        if (!rule.ok) throw new Error(`repeating deposit not saved: ${rule.error}`); // the deposit's checks passed; can't happen
+        repo.postRecurring(ctx.today()); // a back-dated start: the dates already due show up right away
+      }
       done(req, res);
     });
   }

@@ -44,6 +44,72 @@
     </div>
     <button type="submit" class="btn btn-primary">Save</button>
   </form>
+
+  <section class="notify" id="notifications" aria-labelledby="notify-h">
+    <h2 id="notify-h">Notifications</h2>
+    <%# Filled in by app.js: on / off / blocked / not supported on this phone. %>
+    <div class="push" data-push data-csrf="<%= csrf %>">
+      <p class="push-status" data-push-status role="status">Notifications need JavaScript.</p>
+      <div class="hint" data-push-blocked hidden>
+        <p>They're blocked for this site in your browser. To allow them in Chrome on Android:</p>
+        <ol>
+          <li>Tap the icon left of the address (or open the app's menu ⋮ → Site settings).</li>
+          <li>Tap Permissions → Notifications and choose Allow.</li>
+          <li>Come back here and tap Turn on.</li>
+        </ol>
+        <p>Added to the home screen? Long-press the app icon → App info → Notifications.</p>
+      </div>
+      <p class="hint">Signing out turns them off on this phone.</p>
+      <div class="push-acts">
+        <button type="button" class="btn btn-primary" data-push-on hidden>Turn on</button>
+        <button type="button" class="btn btn-secondary" data-push-test hidden>Send a test</button>
+        <button type="button" class="btn btn-secondary" data-push-off hidden>Turn off</button>
+      </div>
+    </div>
+
+    <% if (notifySaved) { %>
+      <p class="msg msg-ok" role="status" tabindex="-1" autofocus>Saved.</p>
+    <% } %>
+    <% if (notifyError) { %>
+      <p class="msg msg-error" role="alert"><%= notifyError %></p>
+    <% } %>
+    <form method="post" action="/settings/notifications" class="stack notify-form">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <fieldset class="checks">
+        <legend class="lab">Send me</legend>
+        <label class="check">
+          <input type="checkbox" name="remind" value="1"<%= notify.remindHour !== null ? ' checked' : '' %>>
+          <span><strong>Daily reminder</strong><small>Only if you haven't logged anything that day</small></span>
+        </label>
+        <div class="check-sub">
+          <label class="lab" for="remindHour">Remind me at</label>
+          <select class="field" id="remindHour" name="remindHour">
+            <% for (const h of hours) { %>
+              <option value="<%= h.value %>"<%= Number(h.value) === remindHour ? ' selected' : '' %>><%= h.label %></option>
+            <% } %>
+          </select>
+        </div>
+        <label class="check">
+          <input type="checkbox" name="budget" value="1"<%= notify.budget ? ' checked' : '' %>>
+          <span><strong>Budget alerts</strong><small>When a category reaches 80% and 100%</small></span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="goals" value="1"<%= notify.goals ? ' checked' : '' %>>
+          <span><strong>Goals and badges</strong><small>Savings milestones, shared goals and streaks</small></span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="recap" value="1"<%= notify.recap ? ' checked' : '' %>>
+          <span><strong>Monthly recap</strong><small>On the 1st, when last month's recap is ready</small></span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="recurring" value="1"<%= notify.recurring ? ' checked' : '' %>>
+          <span><strong>Repeating entries added</strong><small>One message a day; it shows the amounts</small></span>
+        </label>
+      </fieldset>
+      <p class="hint">Notifications never show balances or amounts, except the repeating entries one if you turn it on.</p>
+      <button type="submit" class="btn btn-primary">Save notification choices</button>
+    </form>
+  </section>
 </main>
 <%- include('partials/nav') %>
 <%- include('partials/foot') %>

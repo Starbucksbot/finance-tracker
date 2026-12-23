@@ -1,5 +1,6 @@
 <div id="savings-view">
   <h1>Savings</h1>
+  <%- include('celebrate') %>
 
   <% if (!accounts.length && !hidden.length) { %>
     <div class="empty">
@@ -80,7 +81,28 @@
     <% } %>
   <% } %>
 
-  <a class="fab" href="/savings/accounts/new" hx-get="/savings/accounts/new" hx-target="#sheet-body">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Account
-  </a>
+  <a class="btn btn-secondary add-goal" href="/savings/accounts/new" hx-get="/savings/accounts/new" hx-target="#sheet-body">Add an account</a>
+
+  <%# Shared goals: totals and member names only, never another person's account or balance. %>
+  <h2 class="day">Shared goals</h2>
+  <% if (shared.length) { %>
+    <ul class="blist">
+      <% shared.forEach(function (s) { const pct = Math.round(s.pct * 100); %>
+        <li>
+          <a class="bitem goal" href="/savings/shared/<%= s.id %>" hx-get="/savings/shared/<%= s.id %>" hx-target="#sheet-body">
+            <div class="btop"><strong><%= s.name %></strong><% if (s.pct >= 1) { %><span class="t-ok">Reached</span><% } else if (s.mine) { %><span class="t-none">You're in</span><% } %></div>
+            <% if (s.totalHidden) { %>
+              <div class="bstat"><span>Goal <%= money(s.targetCents) %> · total shows with two people</span><b>1 person</b></div>
+            <% } else { %>
+              <progress class="prog" max="100" value="<%= pct %>"><%= pct %>%</progress>
+              <div class="bstat"><span><%= money(Math.max(0, s.totalCents)) %> of <%= money(s.targetCents) %></span><b><%= s.members.length === 1 ? '1 person' : s.members.length + ' people' %></b></div>
+            <% } %>
+          </a>
+        </li>
+      <% }); %>
+    </ul>
+  <% } else { %>
+    <p class="note">Save toward something together. Each person counts one of their own accounts; everyone sees only the total.</p>
+  <% } %>
+  <a class="btn btn-secondary add-goal" href="/savings/shared/new" hx-get="/savings/shared/new" hx-target="#sheet-body">Start a shared goal</a>
 </div>

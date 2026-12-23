@@ -1,10 +1,14 @@
 <%- include('partials/head', { title, csrf }) %>
 <main class="page has-nav">
+<div id="home-view">
   <header class="month-bar">
     <a class="step" href="/?month=<%= prev %>" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
     <h1><%= monthTitle %></h1>
     <a class="step" href="/?month=<%= next %>" aria-label="Next month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
   </header>
+
+  <%- include('partials/celebrate') %>
+  <%- include('partials/habit-bar') %>
 
   <% const net = totals.netCents; %>
   <div class="cards">
@@ -46,8 +50,10 @@
     </ol>
     <p class="hint">Tap a month to see it.</p>
   </section>
-
-  <a class="btn btn-primary add-btn" href="/entries/new?month=<%= month %>">Add entry</a>
+</div>
 </main>
+<%- include('partials/refresh', { view: 'home-view' }) %>
+<%- include('partials/add-fab') %>
+<%- include('partials/sheet') %>
 <%- include('partials/nav') %>
 <%- include('partials/foot') %>

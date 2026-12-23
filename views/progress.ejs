@@ -1,0 +1,85 @@
+<%- include('partials/head', { title, csrf }) %>
+<main class="page has-nav">
+  <a class="back" href="/more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>More</a>
+  <h1>Progress</h1>
+
+  <div class="cards">
+    <div class="card wide streak-card">
+      <small>Current streak</small>
+      <strong><%= streak.current %> <%= streak.current === 1 ? 'day' : 'days' %></strong>
+      <span class="muted"><%= streak.todayDone ? 'Today is logged.' : (streak.current > 0 ? 'Log today to keep it going.' : 'Log something today to start one.') %></span>
+    </div>
+    <div class="card"><small>Longest</small><strong><%= streak.longest %> <%= streak.longest === 1 ? 'day' : 'days' %></strong></div>
+    <div class="card"><small>Freezes left</small><strong><%= streak.freezesLeft %> of 2</strong></div>
+  </div>
+  <p class="note">A missed day is bridged automatically, up to twice a month. Two missed days in a row end the streak. Repeating entries don't count; filling in a missed day does.</p>
+
+  <% if (!streak.todayDone) { %>
+    <form method="post" action="/checkin">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <input type="hidden" name="back" value="/progress">
+      <button type="submit" class="btn btn-primary">Nothing spent today</button>
+    </form>
+  <% } %>
+
+  <section class="panel" aria-labelledby="h-cal">
+    <div class="month-bar cal-bar">
+      <a class="step" href="/progress?month=<%= prev %>" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
+      <h2 id="h-cal"><%= monthTitle %></h2>
+      <% if (next) { %>
+        <a class="step" href="/progress?month=<%= next %>" aria-label="Next month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+      <% } else { %>
+        <span class="step off" aria-hidden="true"></span>
+      <% } %>
+    </div>
+    <p class="cal-count"><strong><%= noSpendDays %></strong> no-spend <%= noSpendDays === 1 ? 'day' : 'days' %></p>
+    <ol class="cal" aria-label="Days of <%= monthTitle %>">
+      <% ['S', 'M', 'T', 'W', 'T', 'F', 'S'].forEach(function (w) { %><li class="cal-wd" aria-hidden="true"><%= w %></li><% }); %>
+      <% for (let i = 0; i < calendar.lead; i++) { %><li class="cal-blank" aria-hidden="true"></li><% } %>
+      <% calendar.days.forEach(function (d) { %>
+        <li class="cal-day s-<%= d.state %><%= d.logged ? ' logged' : '' %><%= d.today ? ' today' : '' %>">
+          <span aria-hidden="true"><%= d.day %></span>
+          <span class="sr-only"><%= shortDate(d.date) %>: <%= d.state === 'future' ? 'to come' : d.state === 'spent' ? 'spent' : d.state === 'nospend' ? 'no spending' : 'nothing logged' %><%= d.logged ? ', logged' : '' %></span>
+        </li>
+      <% }); %>
+    </ol>
+    <ul class="cal-key" aria-hidden="true">
+      <li><i class="k-nospend"></i>Logged, no spending</li>
+      <li><i class="k-spent"></i>Spent</li>
+      <li><i class="k-logged"></i>Logged</li>
+    </ul>
+    <p class="note">A day counts as no-spend when you logged something or tapped Nothing spent today, and nothing was spent.</p>
+  </section>
+
+  <section class="panel" aria-labelledby="h-badges">
+    <h2 id="h-badges">Badges</h2>
+    <% if (!badges.length) { %>
+      <p class="muted pad">None yet. Your first one is a single entry away.</p>
+    <% } else { %>
+      <ul class="badges">
+        <% badges.forEach(function (b) { %>
+          <li class="badge">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="6"/><path d="m8.5 14-1.5 7 5-3 5 3-1.5-7"/></svg>
+            <span class="row-text"><strong><%= b.name %></strong><small><%= b.description %> · <%= b.earnedOn %></small></span>
+          </li>
+        <% }); %>
+      </ul>
+    <% } %>
+  </section>
+
+  <% if (upcoming.length) { %>
+    <section class="panel" aria-labelledby="h-next">
+      <h2 id="h-next">Up next</h2>
+      <ul class="badges">
+        <% upcoming.forEach(function (b) { %>
+          <li class="badge todo">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="6"/><path d="m8.5 14-1.5 7 5-3 5 3-1.5-7"/></svg>
+            <span class="row-text"><strong><%= b.name %></strong><small><%= b.progress %></small></span>
+          </li>
+        <% }); %>
+      </ul>
+    </section>
+  <% } %>
+</main>
+<%- include('partials/nav') %>
+<%- include('partials/foot') %>

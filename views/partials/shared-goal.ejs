@@ -1,0 +1,48 @@
+<%# One shared goal: the total, who's in it, and the viewer's own account. Never another member's account or balance. %>
+<div class="sheet-head">
+  <h2><%= g.name %></h2>
+  <a class="icon-btn" href="/savings" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<% if (g.totalHidden) { %>
+  <div class="sumcard acct-sum">
+    <strong><%= money(g.targetCents) %></strong>
+    <span>goal<%= g.byMonth ? ' · by ' + shortMonth(g.byMonth) : '' %></span>
+  </div>
+  <p class="note">The total shows once two people are in: with one, it would be their own balance.</p>
+<% } else { %>
+  <div class="sumcard acct-sum">
+    <strong><%= money(Math.max(0, g.totalCents)) %></strong>
+    <span>of <%= money(g.targetCents) %> together<%= g.byMonth ? ' · by ' + shortMonth(g.byMonth) : '' %></span>
+  </div>
+  <progress class="prog" max="100" value="<%= Math.round(g.pct * 100) %>"><%= Math.round(g.pct * 100) %>%</progress>
+<% } %>
+
+<h3 class="day">In this goal</h3>
+<% if (g.members.length) { %>
+  <p class="note"><%= g.members.join(', ') %></p>
+<% } else { %>
+  <p class="note">No one yet.</p>
+<% } %>
+
+<h3 class="day">You</h3>
+<% if (g.mine) { %>
+  <p class="note">Counting <strong><%= g.mine.accountName %></strong> (<%= money(g.mine.balanceCents) %>).</p>
+  <div class="acts">
+    <a class="btn btn-secondary" href="/savings/shared/<%= g.id %>/join" hx-get="/savings/shared/<%= g.id %>/join" hx-target="#sheet-body">Change account</a>
+  </div>
+  <form method="post" action="/savings/shared/<%= g.id %>/leave" hx-post="/savings/shared/<%= g.id %>/leave"
+        hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form tight">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <button type="submit" class="btn btn-secondary">Leave this goal</button>
+  </form>
+  <p class="hint">Leaving takes your account out of the total. Your money doesn't move.</p>
+<% } else if (canJoin) { %>
+  <p class="note">You're not in this goal.</p>
+  <a class="btn btn-primary sheet-link" href="/savings/shared/<%= g.id %>/join" hx-get="/savings/shared/<%= g.id %>/join" hx-target="#sheet-body">Join with one of your accounts</a>
+<% } else { %>
+  <p class="note">Add a savings or investment account first, then you can join.</p>
+<% } %>
+
+<% if (g.isCreator) { %>
+  <a class="btn btn-secondary sheet-link" href="/savings/shared/<%= g.id %>/edit" hx-get="/savings/shared/<%= g.id %>/edit" hx-target="#sheet-body">Edit</a>
+<% } %>

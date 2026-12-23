@@ -1,0 +1,37 @@
+<div id="recurring-view">
+  <h1>Repeating</h1>
+
+  <% if (!rules.length) { %>
+    <div class="empty">
+      <h2>Nothing repeats yet</h2>
+      <p class="note">When you add rent, a paycheck or a monthly transfer to savings, set Repeat to
+        Every month (or week) and it's entered for you on its day.</p>
+    </div>
+  <% } else { %>
+    <ul class="rows">
+      <% rules.forEach(function (r) { %>
+        <li class="rrow">
+          <a class="row" href="/recurring/<%= r.id %>/edit" hx-get="/recurring/<%= r.id %>/edit" hx-target="#sheet-body">
+            <% if (r.kind === 'deposit') { %>
+              <span class="av k-savings<%= r.paused ? ' dim' : '' %>" aria-hidden="true">+</span>
+            <% } else { %>
+              <span class="av cat-<%= r.categoryId %><%= r.paused ? ' dim' : '' %>" aria-hidden="true"><%= Array.from(r.title)[0].toUpperCase() %></span>
+            <% } %>
+            <span class="row-text">
+              <strong<%- r.paused ? ' class="muted"' : '' %>><%= r.title %></strong>
+              <small><%= r.schedule %><%= r.note ? ' · ' + r.note : '' %></small>
+              <small><%= r.paused ? 'Paused' : 'Next: ' + r.next %></small>
+            </span>
+            <span class="amt<%= r.kind === 'expense' ? '' : ' inc' %><%= r.paused ? ' muted' : '' %>"><%= r.kind === 'expense' ? '' : '+' %><%= money(r.amountCents) %></span>
+          </a>
+          <form method="post" action="/recurring/<%= r.id %>/<%= r.paused ? 'resume' : 'pause' %>"
+                hx-post="/recurring/<%= r.id %>/<%= r.paused ? 'resume' : 'pause' %>" hx-target="#recurring-view" hx-swap="outerHTML">
+            <input type="hidden" name="_csrf" value="<%= csrf %>">
+            <button type="submit" class="pill-btn"><%= r.paused ? 'Resume' : 'Pause' %></button>
+          </form>
+        </li>
+      <% }); %>
+    </ul>
+    <p class="note">Repeating entries are added on their day, the next time you open the app. Pausing skips the dates while it's paused.</p>
+  <% } %>
+</div>

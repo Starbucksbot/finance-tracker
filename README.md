@@ -227,6 +227,15 @@ Everybody uses the same address. Whose money shows up depends on who signs in.
 Under More there's Settings (currency and time zone) and Change password. Changing currency
 just swaps the symbol, so a $40 entry turns into €40. Nothing gets converted.
 
+Notifications (Chrome on Android): More, then Settings, then Notifications, then Turn on and
+Allow. Each person picks what they get: a daily reminder at their chosen hour (only if they
+haven't logged anything that day), budget alerts at 80% and 100%, goal milestones and badges,
+the monthly recap on the 1st, and (off by default) a daily list of repeating entries that were
+added. Messages never show balances or amounts, except that last one. Nothing to set up on the
+server: the app makes its own push keys the first time, and it has to be opened through the
+https Funnel address for notifications to work. If they were blocked, the page says how to
+allow them again in Chrome's site settings.
+
 ## Day to day
 
 Updating:
@@ -238,11 +247,17 @@ cd /opt/finance && git pull && docker compose up -d --build
 Your data and `.env` stay as they are. If you used rsync rather than git, redo the rsync from
 step 3 in place of `git pull`.
 
-Taking it off the internet but leaving it running at home:
+Taking it off the internet but leaving it running at home (use the port you picked in step 8
+in place of `<port>`):
 
 ```bash
-sudo tailscale funnel --https=8443 off
+tailscale funnel status
+sudo tailscale funnel --https=<port> off
 ```
+
+Check `tailscale funnel status` first and make sure that port points at `http://127.0.0.1:5070`.
+If another service on this server uses Funnel too, turning off the wrong port takes that
+service off the internet instead.
 
 `docker compose down` in `/opt/finance` shuts it off completely. If you don't do that, it
 starts again by itself after the server reboots.
@@ -403,14 +418,14 @@ Docker needs to be running. It uses a throwaway password and data folder on port
 ### Layout
 
 ```
-src/        app.ts, auth.ts, backup.ts, csv.ts, money.ts, months.ts, db/, routes/
+src/        app.ts, auth.ts, backup.ts, notifier.ts, webpush.ts, csv.ts, money.ts, months.ts, db/, routes/
 views/      EJS pages and partials
-public/     app.css, app.js, icons
+public/     app.css, app.js, sw.js (push notifications), icons
 tools/      users.ts (accounts), clear-sessions.ts
 tests/      Vitest + supertest
 ```
 
-All the SQL is in `src/db/repo.ts` and all the browser code is in `public/app.js`. No page
+All the SQL is in `src/db/repo.ts` and all the browser code is in `public/app.js` (plus the service worker, `public/sw.js`). No page
 has inline scripts. The bars on Overview and Budgets are plain `<progress>` elements.
 
 ## License

@@ -17,6 +17,16 @@
   <input id="move-date" class="field<%= errors.date ? ' has-error' : '' %>" type="date" name="date" value="<%= values.date %>" required>
   <% if (errors.date) { %><p class="msg msg-error" role="alert"><%= errors.date %></p><% } %>
 
+  <% if (dir === 'add') { %>
+    <label class="lab" for="move-repeat">Repeat</label>
+    <select id="move-repeat" class="field<%= errors.repeat ? ' has-error' : '' %>" name="repeat">
+      <% repeatOptions.forEach(function (o) { %>
+        <option value="<%= o.value %>"<%= o.value === values.repeat ? ' selected' : '' %>><%= o.label %></option>
+      <% }); %>
+    </select>
+    <% if (errors.repeat) { %><p class="msg msg-error" role="alert"><%= errors.repeat %></p><% } %>
+  <% } %>
+
   <label class="lab" for="move-note">Note (optional)</label>
   <input id="move-note" class="field" name="note" maxlength="200" autocomplete="off" placeholder="<%= dir === 'add' ? 'Paycheck' : 'Car repair' %>" value="<%= values.note %>">
   <% if (errors.note) { %><p class="msg msg-error" role="alert"><%= errors.note %></p><% } %>

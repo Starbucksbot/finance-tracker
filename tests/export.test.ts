@@ -7,7 +7,7 @@ import { makeApp, signIn } from './helpers.js';
 
 const entry = (over: Partial<Entry> = {}): Entry => ({
   id: 1, date: '2026-03-14', amountCents: 1250, categoryId: 1, note: '',
-  categoryName: 'Groceries', categoryKind: 'expense', categoryColor: '#5DCAA5', ...over,
+  categoryName: 'Groceries', categoryKind: 'expense', categoryColor: '#5DCAA5', recurringId: null, ...over,
 });
 
 describe('csv building', () => {

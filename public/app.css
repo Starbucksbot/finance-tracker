@@ -453,3 +453,158 @@ a.bitem:active { opacity: 0.8; }
 .page .blist + .add-goal { margin-top: 14px; }
 #savings-view { padding-bottom: 80px; }
 .btn.sheet-link { display: grid; place-items: center; text-decoration: none; margin-top: 12px; }
+
+/* ---------- repeating entries ---------- */
+.rep {
+  width: 15px; height: 15px; margin-left: 6px; vertical-align: -1px; flex: none;
+  fill: none; stroke: var(--muted); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
+}
+.rrow { display: flex; align-items: center; gap: 8px; }
+.rrow .row { flex: 1; min-width: 0; min-height: 68px; }
+/* Next to the amount and Pause there's little room: wrap the schedule, note and date instead of cutting them. */
+.rrow .row-text small { white-space: normal; overflow-wrap: anywhere; }
+.pill-btn {
+  min-height: 44px; min-width: 44px; padding: 0 14px; border: 0; border-radius: 22px;
+  background: var(--surface-2); color: var(--text); font: inherit; font-size: 15px;
+}
+.pill-btn:active { transform: scale(0.97); }
+
+/* ---------- quick add: favorites + toast ---------- */
+.favs { margin-bottom: 4px; }
+.fav {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px;
+  border: 1.5px solid transparent; border-radius: 22px; background: var(--surface-2);
+  color: var(--text); font: inherit; font-size: 16px; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.fav .dot { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--cat, #7f77dd); }
+.fav.on { border-color: var(--accent); background: #2b2946; }
+.fav:active { transform: scale(0.97); }
+
+/* Above the Add button and the tab bar, clear of the home indicator. */
+.toast {
+  position: fixed; z-index: 30; left: 50%; transform: translateX(-50%);
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px) + 88px);
+  width: min(448px, calc(100% - 32px)); pointer-events: none;
+}
+.toast-msg {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 52px; padding: 4px 6px 4px 16px; border-radius: 14px;
+  background: #2c2c2c; color: var(--text); font-size: 16px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); pointer-events: auto;
+  /* In, stay 6 s, out; then gone (and not clickable). */
+  animation: toast-in 200ms var(--ease-out), toast-out 250ms ease-in 5.75s forwards;
+}
+.toast-msg span { min-width: 0; overflow-wrap: anywhere; }
+.toast-msg form { margin: 0; flex: none; }
+.toast-btn {
+  min-height: 44px; min-width: 64px; padding: 0 14px; border: 0; border-radius: 10px;
+  background: transparent; color: #a9a3f0; font: inherit; font-size: 16px; font-weight: 600;
+}
+.toast-btn:active { background: #383838; }
+/* Someone on a keyboard or TalkBack is on the Undo button: it stays until they move on. */
+.toast-msg:focus-within { animation-play-state: paused; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(12px); } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(12px); visibility: hidden; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-msg { animation: toast-fade 1ms linear 6s forwards; }
+  .fav:active { transform: none; }
+}
+@keyframes toast-fade { to { opacity: 0; visibility: hidden; } }
+
+/* ---------- habits: streak chip, recap banner, progress, calendar, badges, recap ---------- */
+.habit-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.habit-bar form { margin: 0; }
+.streak-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px 0 10px;
+  border-radius: 22px; background: var(--surface); color: var(--muted); text-decoration: none; font-size: 16px;
+}
+.streak-chip svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.streak-chip.on { color: var(--warning); }
+.streak-chip.on span { color: var(--text); font-weight: 600; }
+.streak-chip:active { transform: scale(0.97); }
+.recap-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 52px;
+  margin-top: 14px; padding: 0 12px 0 16px; border-radius: 14px; background: #2b2946; color: var(--text);
+  text-decoration: none; font-weight: 500;
+}
+.recap-banner:active { opacity: 0.8; }
+
+.celebrate {
+  display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding: 16px;
+  border-radius: 16px; background: #1f2a26; border: 1px solid #2f4a3f; text-align: center;
+  animation: celebrate-in 420ms var(--ease-out) both;
+}
+.celebrate-icon {
+  width: 40px; height: 40px; margin: 0 auto; fill: none; stroke: var(--income); stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; animation: celebrate-pop 700ms var(--ease-out) 150ms both;
+}
+.celebrate-item strong { display: block; font-size: 18px; color: var(--income); }
+.celebrate-item span { display: block; font-size: 15px; color: var(--muted); }
+@keyframes celebrate-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+@keyframes celebrate-pop { 0% { transform: scale(0.6); } 60% { transform: scale(1.15); } 100% { transform: scale(1); } }
+
+.streak-card span { display: block; font-size: 15px; margin-top: 2px; }
+.step.off { visibility: hidden; }
+.cal-bar h2 { margin: 0; font-size: 17px; }
+.cal-count { margin: 10px 0 8px; color: var(--muted); font-size: 15px; text-align: center; }
+.cal-count strong { color: var(--income); font-size: 17px; }
+.cal { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal li { aspect-ratio: 1; display: grid; place-items: center; border-radius: 10px; font-size: 15px; position: relative; }
+.cal-wd { aspect-ratio: auto !important; color: var(--muted); font-size: 13px !important; }
+.cal-day.s-nospend { background: #1f2a26; color: var(--income); }
+.cal-day.s-spent { background: var(--surface-2); color: #c8c8c8; }
+.cal-day.s-future { color: #5a5a5a; }
+.cal-day.s-blank { color: var(--muted); }
+.cal-day.logged::after {
+  content: ''; position: absolute; bottom: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent);
+}
+.cal-day.today { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cal-key { display: flex; flex-wrap: wrap; gap: 14px; list-style: none; margin: 12px 0 0; padding: 0; font-size: 14px; color: var(--muted); }
+.cal-key li { display: inline-flex; align-items: center; gap: 6px; }
+.cal-key i { width: 12px; height: 12px; border-radius: 4px; }
+.cal-key .k-nospend { background: #1f2a26; border: 1px solid var(--income); }
+.cal-key .k-spent { background: var(--surface-2); }
+.cal-key .k-logged { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+.badges { list-style: none; margin: 0; padding: 0; }
+.badge { display: flex; align-items: center; gap: 12px; min-height: 56px; }
+.badge + .badge { border-top: 1px solid #262626; }
+.badge svg { width: 28px; height: 28px; flex: none; fill: none; stroke: var(--warning); stroke-width: 1.8; stroke-linejoin: round; }
+.badge.todo svg { stroke: #5a5a5a; }
+.badge .row-text small { white-space: normal; }
+
+.recap-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.recap-list li { background: var(--surface); border-radius: 14px; padding: 12px 14px; margin-top: 10px; }
+.recap-list small { display: block; font-size: 14px; color: var(--muted); }
+.recap-list strong { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.recap-list span { margin-left: 6px; color: var(--muted); font-size: 15px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .celebrate, .celebrate-icon { animation: none; }
+  .streak-chip:active { transform: none; }
+}
+
+/* Settings → Notifications */
+.notify { margin-top: 40px; padding-top: 24px; border-top: 1px solid #262626; }
+.notify h2 { margin: 0; font-size: 20px; font-weight: 600; }
+.push-status { margin: 10px 0 0; font-size: 16px; }
+.push-status.on { color: var(--income); }
+.push-status.blocked { color: var(--warning); }
+.push .hint ol { margin: 8px 0; padding-left: 22px; }
+.push .hint li + li { margin-top: 4px; }
+.push .hint p { margin: 8px 0 0; }
+.push-acts { display: flex; flex-direction: column; gap: 10px; }
+.page .push-acts .btn { margin-top: 0; }
+.push-acts:has(.btn:not([hidden])) { margin-top: 16px; }
+.checks { border: 0; margin: 0; padding: 0; min-width: 0; }
+.checks legend { padding: 0; margin-bottom: 4px; }
+.check { display: flex; align-items: flex-start; gap: 14px; min-height: 56px; padding: 12px 0; cursor: pointer; }
+.check + .check, .check-sub + .check { border-top: 1px solid #262626; }
+.check input { width: 24px; height: 24px; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
+.check span { display: flex; flex-direction: column; min-width: 0; }
+.check strong { font-weight: 500; font-size: 17px; }
+.check small { font-size: 14px; color: var(--muted); }
+.check-sub { padding: 0 0 14px 38px; }
+.notify-form:has(input[name='remind']:not(:checked)) .check-sub { display: none; }

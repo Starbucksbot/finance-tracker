@@ -80,11 +80,11 @@ describe('GET /', () => {
     expect(html).toMatch(/<progress class="share" max="100" value="1"/);
   });
 
-  it('bad month falls back to the current one; Add links to the form', async () => {
+  it('bad month falls back to the current one; Add opens the quick-add form and comes back here', async () => {
     const { get } = await setup();
     const html = (await get('/?month=nope')).text;
     expect(html).toMatch(/<h1>\w+ \d{4}<\/h1>/);
-    expect(html).toContain('href="/entries/new?month=');
+    expect(html).toContain('href="/add?back=%2F%3Fmonth%3Dnope"');
   });
 
   it('Chart.js is gone', async () => {

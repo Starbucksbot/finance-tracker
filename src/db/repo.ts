@@ -1,6 +1,8 @@
 import type { Db } from './index.js';
 import { MAX_CENTS } from '../money.js';
-import { isMonth, lastMonths, monthEnd, monthStart, nextDay, nextMonth, prevMonth, type Month } from '../months.js';
+import { isDate, isMonth, lastMonths, monthEnd, monthStart, nextDay, nextMonth, prevMonth, type Month } from '../months.js';
+import { CADENCES, catchUp, dueDates, type Cadence, type PostResult } from '../recurring.js';
+import { earnedCodes, isMilestone, sortMilestones, type BadgeFacts, type BadgeNames } from '../habits.js';
 import {
   dailyAllowance,
   debtPlan,
@@ -32,6 +34,8 @@ export interface Entry {
   categoryName: string;
   categoryKind: Kind;
   categoryColor: string;
+  /** The repeating rule that posted it, or null when the person entered it. */
+  recurringId: number | null;
 }
 
 export interface NewEntry {
@@ -44,6 +48,35 @@ export interface NewEntry {
    * account). null = not tied to an account. On update, leaving it out keeps the current one.
    */
   accountId?: number | null;
+}
+
+/** A deleted spending/income entry, exactly as it was (for Undo). */
+export interface UndoEntry {
+  id: number;
+  kind: Kind;
+  date: string;
+  amountCents: number;
+  categoryId: number;
+  accountId: number | null;
+  note: string;
+  recurringId: number | null;
+}
+
+/** A combo the person enters often (one tap fills the form). */
+export interface Favorite {
+  kind: Kind;
+  categoryId: number;
+  categoryName: string;
+  amountCents: number;
+  note: string;
+  uses: number;
+}
+
+/** A recent note and the category it was last used with, per type. */
+export interface NoteMemory {
+  note: string;
+  expense: number | null;
+  income: number | null;
 }
 
 export interface MonthTotals {
@@ -119,6 +152,7 @@ interface EntryRow {
   category_name: string;
   category_kind: Kind;
   category_color: string;
+  recurring_id: number | null;
 }
 const toEntry = (r: EntryRow): Entry => ({
   id: r.id,
@@ -129,6 +163,7 @@ const toEntry = (r: EntryRow): Entry => ({
   categoryName: r.category_name,
   categoryKind: r.category_kind,
   categoryColor: r.category_color,
+  recurringId: r.recurring_id,
 });
 
 /**
@@ -136,7 +171,7 @@ const toEntry = (r: EntryRow): Entry => ({
  * itself (one rule everywhere); the category is joined only for its name and colour.
  */
 const ENTRY_SELECT = `
-  SELECT e.id, e.date, e.amount_cents, e.category_id, e.note,
+  SELECT e.id, e.date, e.amount_cents, e.category_id, e.note, e.recurring_id,
          c.name AS category_name, e.kind AS category_kind, c.color AS category_color
   FROM entries e JOIN categories c ON c.id = e.category_id`;
 /** Payments, moves, balance fixes and interest are never spending or income. */
@@ -150,6 +185,50 @@ export type DeleteCategoryResult = 'ok' | 'not_found' | 'has_entries';
 
 function isConstraint(err: unknown, kind: 'CHECK' | 'UNIQUE'): boolean {
   return (err as { code?: string }).code === `SQLITE_CONSTRAINT_${kind}`;
+}
+
+// ---- push notification settings (shared by the user-scoped repo and the notifier's) ----
+
+/** Which pushes a person wants. A missing notify_settings row means DEFAULT_NOTIFY. */
+export interface NotifySettings {
+  /** Local hour (0–23) for the daily reminder; null = off. */
+  remindHour: number | null;
+  budget: boolean;
+  goals: boolean;
+  recap: boolean;
+  recurring: boolean;
+}
+
+export const DEFAULT_NOTIFY: Readonly<NotifySettings> = { remindHour: 20, budget: true, goals: true, recap: true, recurring: false };
+
+/** Phones/browsers kept per person (the oldest goes when another is added). */
+export const MAX_PUSH_SUBSCRIPTIONS = 10;
+
+interface NotifySettingsRow {
+  remindHour: number | null;
+  budget: number;
+  goals: number;
+  recap: number;
+  recurring: number;
+}
+
+const NOTIFY_SETTINGS_SELECT =
+  'SELECT remind_hour AS remindHour, budget, goals, recap, recurring FROM notify_settings';
+
+const toNotifySettings = (r: NotifySettingsRow | undefined): NotifySettings =>
+  r
+    ? { remindHour: r.remindHour, budget: r.budget === 1, goals: r.goals === 1, recap: r.recap === 1, recurring: r.recurring === 1 }
+    : { ...DEFAULT_NOTIFY };
+
+/**
+ * Forget the badges (and their push dedupe rows) one goal or category earned, when it is
+ * deleted. Ids are reused by SQLite (no AUTOINCREMENT), and badges are never revoked otherwise:
+ * without this, a new goal that got a deleted goal's id could never earn its milestones.
+ * `prefix` is e.g. 'goal-12-' or 'under-budget-3-5-' (GLOB, so 'goal-1-' never matches goal 12).
+ */
+function forgetBadges(db: Db, userId: number, prefix: string): void {
+  db.prepare("DELETE FROM badges WHERE user_id = ? AND code GLOB ? || '*'").run(userId, prefix);
+  db.prepare("DELETE FROM notify_log WHERE user_id = ? AND key GLOB 'badge:' || ? || '*'").run(userId, prefix);
 }
 
 /**
@@ -174,8 +253,58 @@ export function createRepo(db: Db, userId: number | (() => number)) {
     if (!a || (a.archived === 1 && accountId !== keepId)) return false;
     return isCash(a.kind) || (a.kind === 'card' && kind === 'expense');
   };
+  const money = moneyMethods(db, uid);
+
+  // ---- repeating rules ----
+  const RULE_SELECT = `
+    SELECT r.id, r.kind, r.amount_cents AS amountCents, r.category_id AS categoryId, c.name AS categoryName,
+           c.color AS categoryColor, r.account_id AS accountId, a.name AS accountName, r.note, r.cadence, r.day,
+           r.next_date AS nextDate, r.paused
+    FROM recurring r
+    LEFT JOIN categories c ON c.id = r.category_id AND c.user_id = r.user_id
+    LEFT JOIN accounts a ON a.id = r.account_id AND a.user_id = r.user_id`;
+  const toRule = (r: RuleRow): RecurringRule => ({ ...r, paused: r.paused === 1 });
+  const ruleRow = (id: number): RecurringRule | undefined => {
+    const r = db.prepare(`${RULE_SELECT} WHERE r.id = ? AND r.user_id = ?`).get(id, uid()) as RuleRow | undefined;
+    return r && toRule(r);
+  };
+  const scheduleOk = (cadence: string, day: number, nextDate: string): boolean =>
+    (CADENCES as readonly string[]).includes(cadence) && Number.isInteger(day)
+    && (cadence === 'monthly' ? day >= 1 && day <= 31 : day >= 0 && day <= 6) && isDate(nextDate);
+  /**
+   * Is this a target the rule can post to? Spending/income: one of this person's categories of
+   * that kind (an archived one only if the rule already had it). Deposits: an open savings or
+   * investment account of theirs.
+   */
+  const targetOk = (kind: RecurringKind, categoryId: number | null, accountId: number | null, keepCategoryId: number | null = null): boolean => {
+    if (kind === 'deposit') {
+      if (accountId === null || categoryId !== null) return false;
+      const a = db.prepare('SELECT kind, archived FROM accounts WHERE id = ? AND user_id = ?')
+        .get(accountId, uid()) as { kind: AccountKind; archived: number } | undefined;
+      return Boolean(a && a.archived === 0 && isSaving(a.kind));
+    }
+    if (categoryId === null || accountId !== null) return false;
+    const c = db.prepare('SELECT kind, archived FROM categories WHERE id = ? AND user_id = ?')
+      .get(categoryId, uid()) as { kind: Kind; archived: number } | undefined;
+    return Boolean(c && c.kind === kind && (c.archived === 0 || categoryId === keepCategoryId));
+  };
+
+  /** See the repo method of the same name. */
+  const activityDates = (upTo: string): string[] =>
+    (db.prepare(
+      `SELECT date FROM entries
+       WHERE user_id = ? AND kind IN ('expense','income','deposit','withdrawal') AND recurring_id IS NULL AND date <= ?
+       UNION
+       SELECT date FROM checkins WHERE user_id = ? AND date <= ?
+       ORDER BY date`,
+    ).all(uid(), upTo, uid(), upTo) as Array<{ date: string }>).map((r) => r.date);
+  const spentDates = (from: string, to: string): string[] =>
+    (db.prepare(
+      "SELECT DISTINCT date FROM entries WHERE user_id = ? AND kind = 'expense' AND date >= ? AND date <= ? ORDER BY date",
+    ).all(uid(), from, to) as Array<{ date: string }>).map((r) => r.date);
+
   return {
-    ...moneyMethods(db, uid),
+    ...money,
     // ---- categories ----
     listCategories(opts: { kind?: Kind; includeArchived?: boolean } = {}): Category[] {
       const where: string[] = ['user_id = ?'];
@@ -236,10 +365,14 @@ export function createRepo(db: Db, userId: number | (() => number)) {
     deleteCategory(id: number): DeleteCategoryResult {
       if (!this.getCategory(id)) return 'not_found';
       const { n } = db
-        .prepare('SELECT COUNT(*) AS n FROM entries WHERE category_id = ?')
-        .get(id) as { n: number };
-      if (n > 0) return 'has_entries';
-      db.prepare('DELETE FROM categories WHERE id = ? AND user_id = ?').run(id, uid());
+        .prepare('SELECT (SELECT COUNT(*) FROM entries WHERE category_id = ?) + (SELECT COUNT(*) FROM recurring WHERE category_id = ?) AS n')
+        .get(id, id) as { n: number };
+      if (n > 0) return 'has_entries'; // repeating rules hold on to it too
+      db.transaction(() => {
+        if (db.prepare('DELETE FROM categories WHERE id = ? AND user_id = ?').run(id, uid()).changes > 0) {
+          forgetBadges(db, uid(), `under-budget-3-${id}-`);
+        }
+      })();
       return 'ok';
     },
 
@@ -288,6 +421,111 @@ export function createRepo(db: Db, userId: number | (() => number)) {
     /** Any kind of entry (this is also Undo). */
     deleteEntry(id: number): boolean {
       return db.prepare('DELETE FROM entries WHERE id = ? AND user_id = ?').run(id, uid()).changes > 0;
+    },
+
+    /**
+     * Delete a spending/income entry and return everything needed to put it back exactly
+     * (Undo). undefined if it isn't this person's spending or income.
+     */
+    deleteEntryForUndo(id: number): UndoEntry | undefined {
+      return db.transaction((): UndoEntry | undefined => {
+        const r = db.prepare(
+          `SELECT id, kind, date, amount_cents AS amountCents, category_id AS categoryId, account_id AS accountId,
+                  note, recurring_id AS recurringId
+           FROM entries WHERE id = ? AND user_id = ? AND kind IN ('expense','income')`,
+        ).get(id, uid()) as UndoEntry | undefined;
+        if (!r) return undefined;
+        db.prepare('DELETE FROM entries WHERE id = ? AND user_id = ?').run(id, uid());
+        return r;
+      })();
+    },
+
+    /**
+     * Undo a delete: put the entry back with its fields — under its old id when that's still
+     * free, otherwise a new one (ids are reused, and the next entry anyone saves may have taken
+     * it). `nonce` is the token's one-time id, recorded here so the same token never restores
+     * twice (false the second time). Also refused (false) when the values don't check out for
+     * this person (category not theirs or of another kind, account that can't take it). A
+     * repeating rule that was deleted since is dropped from the link.
+     */
+    restoreEntry(e: UndoEntry, nonce: string): boolean {
+      if (!Number.isInteger(e.id) || e.id <= 0 || !isDate(e.date) || !amountOk(e.amountCents) || e.note.length > 200) return false;
+      if (e.kind !== 'expense' && e.kind !== 'income') return false;
+      if (!/^[A-Za-z0-9_-]{16,64}$/.test(nonce)) return false;
+      return db.transaction((): boolean => {
+        if (ownCategoryKind(e.categoryId) !== e.kind) return false;
+        if (!accountTakes(e.accountId, e.kind, e.accountId)) return false;
+        // spend the token (once per person; pruned with the rest of notify_log)
+        if (db.prepare('INSERT OR IGNORE INTO notify_log (user_id, key) VALUES (?, ?)').run(uid(), `undo:${nonce}`).changes === 0) {
+          return false;
+        }
+        const ruleId = e.recurringId !== null
+          && db.prepare('SELECT 1 FROM recurring WHERE id = ? AND user_id = ?').get(e.recurringId, uid())
+          ? e.recurringId : null;
+        const free = db.prepare('SELECT 1 FROM entries WHERE id = ?').get(e.id) === undefined;
+        db.prepare(
+          `INSERT INTO entries (id, user_id, kind, date, amount_cents, category_id, account_id, note, recurring_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(free ? e.id : null, uid(), e.kind, e.date, e.amountCents, e.categoryId, e.accountId, e.note, ruleId);
+        return true;
+      })();
+    },
+
+    /**
+     * How many entries the person made themselves in each category since `since` (repeating
+     * ones don't count: they weren't picked). For ordering the category chips.
+     */
+    categoryUse(since: string): Map<number, number> {
+      const rows = db.prepare(
+        `SELECT e.category_id AS id, COUNT(*) AS n FROM entries e
+         WHERE e.user_id = ? AND ${SPEND_OR_INCOME} AND e.recurring_id IS NULL AND e.date >= ?
+         GROUP BY e.category_id`,
+      ).all(uid(), since) as Array<{ id: number; n: number }>;
+      return new Map(rows.map((r) => [r.id, r.n]));
+    },
+
+    /**
+     * The person's most frequent (kind, category, amount, note) combos since `since`, used at
+     * least `minUses` times, entered by hand, in active categories. Most used first.
+     */
+    favorites(since: string, limit = 6, minUses = 3): Favorite[] {
+      return db.prepare(
+        `SELECT e.kind, e.category_id AS categoryId, c.name AS categoryName, e.amount_cents AS amountCents,
+                MAX(e.note) AS note, COUNT(*) AS uses
+         FROM entries e JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
+         WHERE e.user_id = ? AND ${SPEND_OR_INCOME} AND e.recurring_id IS NULL AND e.date >= ? AND c.archived = 0
+         GROUP BY e.kind, e.category_id, e.amount_cents, lower(trim(e.note))
+         HAVING COUNT(*) >= ?
+         ORDER BY uses DESC, MAX(e.id) DESC
+         LIMIT ?`,
+      ).all(uid(), since, minUses, limit) as Favorite[];
+    },
+
+    /**
+     * Recent distinct notes (newest first, up to `limit`) and, per type, the category the note
+     * was last used with — null when that category has since been hidden.
+     */
+    noteMemory(limit = 60): NoteMemory[] {
+      const rows = db.prepare(
+        `SELECT trim(e.note) AS note, e.kind, e.category_id AS categoryId, c.archived
+         FROM entries e JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
+         WHERE e.user_id = ? AND ${SPEND_OR_INCOME} AND trim(e.note) <> ''
+         ORDER BY e.id DESC LIMIT 2000`,
+      ).all(uid()) as Array<{ note: string; kind: Kind; categoryId: number; archived: number }>;
+      const byNote = new Map<string, NoteMemory & { seen: Set<Kind> }>();
+      for (const r of rows) {
+        const key = r.note.toLowerCase();
+        let m = byNote.get(key);
+        if (!m) {
+          if (byNote.size >= limit) continue;
+          m = { note: r.note, expense: null, income: null, seen: new Set() };
+          byNote.set(key, m);
+        }
+        if (m.seen.has(r.kind)) continue; // only the latest use per type counts
+        m.seen.add(r.kind);
+        m[r.kind] = r.archived === 0 ? r.categoryId : null;
+      }
+      return [...byNote.values()].map(({ note, expense, income }) => ({ note, expense, income }));
     },
 
     /** Newest first. */
@@ -410,8 +648,330 @@ export function createRepo(db: Db, userId: number | (() => number)) {
         )
         .run(month, prevMonth(month), uid()).changes;
     },
+
+    // ---- habits: activity, check-ins, badges ----
+    /**
+     * Activity days up to `upTo` (inclusive), oldest first: days with an entry the person made
+     * themselves (spending, income, money added to or taken out of savings; repeating entries
+     * don't count), and "Nothing spent today" check-ins.
+     */
+    activityDates: (upTo: string): string[] => activityDates(upTo),
+
+    /** Is `date` an activity day? */
+    isActivityDay(date: string): boolean {
+      return db.prepare(
+        `SELECT EXISTS (SELECT 1 FROM entries
+                        WHERE user_id = ? AND date = ? AND kind IN ('expense','income','deposit','withdrawal') AND recurring_id IS NULL)
+             OR EXISTS (SELECT 1 FROM checkins WHERE user_id = ? AND date = ?) AS yes`,
+      ).pluck().get(uid(), date, uid(), date) === 1;
+    },
+
+    /** Dates with spending (repeating entries too) from `from` up to `to` (both inclusive). */
+    spentDates: (from: string, to: string): string[] => spentDates(from, to),
+
+    /** "Nothing spent today". True if it's new (a second one the same day changes nothing). */
+    checkIn(date: string): boolean {
+      if (!isDate(date)) return false;
+      return db.prepare('INSERT OR IGNORE INTO checkins (user_id, date) VALUES (?, ?)').run(uid(), date).changes > 0;
+    },
+
+    /** Added to savings/investments minus taken out, in `month`. */
+    savedInMonth(month: Month): number {
+      return sumOf(db.prepare(
+        `SELECT SUM(CASE kind WHEN 'deposit' THEN amount_cents ELSE -amount_cents END) AS n FROM entries
+         WHERE user_id = ? AND kind IN ('deposit','withdrawal') AND date >= ? AND date < ?`,
+      ).get(uid(), monthStart(month), monthEnd(month)));
+    },
+
+    /** Earned badges, newest first. */
+    listBadges(): Array<{ code: string; earnedOn: string; seen: boolean }> {
+      return (db.prepare(
+        'SELECT code, earned_on AS earnedOn, seen FROM badges WHERE user_id = ? ORDER BY earned_on DESC, code',
+      ).all(uid()) as Array<{ code: string; earnedOn: string; seen: number }>).map((b) => ({ ...b, seen: b.seen === 1 }));
+    },
+
+    /** Names that badge codes refer to: this person's goals and categories, and shared goals they're in. */
+    badgeNames(): BadgeNames {
+      const pairs = (sql: string): Map<number, string> =>
+        new Map((db.prepare(sql).all(uid()) as Array<{ id: number; name: string }>).map((r) => [r.id, r.name]));
+      return {
+        goals: pairs('SELECT id, name FROM goals WHERE user_id = ?'),
+        categories: pairs('SELECT id, name FROM categories WHERE user_id = ?'),
+        household: pairs(
+          `SELECT g.id, g.name FROM household_goals g
+           JOIN household_members m ON m.goal_id = g.id WHERE m.user_id = ?`,
+        ),
+      };
+    },
+
+    /**
+     * Stores every badge the person has earned and doesn't have yet (earned on `today`). Never
+     * removes one. Safe to call any number of times. Returns the codes that are new.
+     */
+    checkBadges(today: string): string[] {
+      const thisMonth = today.slice(0, 7);
+      const activity = activityDates(today);
+      const first = activity[0];
+      const hasEntry = db.prepare('SELECT EXISTS (SELECT 1 FROM entries WHERE user_id = ?)').pluck().get(uid()) === 1;
+      const budgets = db.prepare(
+        `SELECT b.month, b.category_id AS categoryId, b.limit_cents AS limitCents,
+                COALESCE((SELECT SUM(e.amount_cents) FROM entries e
+                          WHERE e.user_id = c.user_id AND e.category_id = c.id AND e.kind = 'expense'
+                            AND e.date >= b.month || '-01' AND e.date < date(b.month || '-01', '+1 month')), 0) AS spentCents
+         FROM budgets b JOIN categories c ON c.id = b.category_id
+         WHERE c.user_id = ? AND c.kind = 'expense' AND b.month < ?`,
+      ).all(uid(), thisMonth) as BadgeFacts['budgets'];
+      const goals = money.listGoals(today)
+        .filter((g) => g.kind === 'save')
+        .map((g) => ({ id: g.id, pct: g.progress.pct }));
+      // shared goals the person is in: the same total everyone sees (createHouseholdRepo)
+      const household = createHouseholdRepo(db).progressFor(uid(), today);
+      const codes = earnedCodes({
+        today,
+        activity,
+        hasEntry,
+        spentDates: first ? spentDates(`${first.slice(0, 7)}-01`, today) : [],
+        budgets,
+        goals,
+        household,
+      });
+      const ins = db.prepare('INSERT OR IGNORE INTO badges (user_id, code, earned_on) VALUES (?, ?, ?)');
+      return db.transaction(() => codes.filter((c) => ins.run(uid(), c, today).changes > 0))();
+    },
+
+    /** Goal milestones (own and shared) not celebrated yet; they're marked seen as they're returned. */
+    takeMilestones(): string[] {
+      return db.transaction(() => {
+        const rows = db.prepare(
+          "SELECT code, earned_on AS earnedOn FROM badges WHERE user_id = ? AND seen = 0 AND (code GLOB 'goal-*' OR code GLOB 'hh-*')",
+        ).all(uid()) as Array<{ code: string; earnedOn: string }>;
+        // oldest day first; within a day, by goal and then step in number order
+        const days = [...new Set(rows.map((r) => r.earnedOn))].sort();
+        const codes = days.flatMap((d) => sortMilestones(rows.filter((r) => r.earnedOn === d).map((r) => r.code))).filter(isMilestone);
+        const mark = db.prepare('UPDATE badges SET seen = 1 WHERE user_id = ? AND code = ?');
+        for (const c of codes) mark.run(uid(), c);
+        return codes;
+      })();
+    },
+
+    /** Has `key` been noted for this person (a recap opened…)? */
+    hasMark(key: string): boolean {
+      return db.prepare('SELECT EXISTS (SELECT 1 FROM notify_log WHERE user_id = ? AND key = ?)').pluck().get(uid(), key) === 1;
+    },
+
+    /** Note `key` once for this person. True if it's new. */
+    mark(key: string): boolean {
+      return db.prepare('INSERT OR IGNORE INTO notify_log (user_id, key) VALUES (?, ?)').run(uid(), key).changes > 0;
+    },
+
+    // ---- push notifications (this person's own devices and choices) ----
+    /**
+     * Save this browser's push subscription for the signed-in person. The endpoint is UNIQUE:
+     * if someone else had saved the same endpoint (another person signed in on the same phone
+     * and browser), it moves to this person — that browser now gets this person's
+     * notifications, never both. Keeps the newest MAX_PUSH_SUBSCRIPTIONS per person.
+     */
+    savePushSubscription(s: { endpoint: string; p256dh: string; auth: string }): void {
+      db.transaction(() => {
+        db.prepare(
+          `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth) VALUES (?, ?, ?, ?)
+           ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
+             created_at = datetime('now'), last_ok_at = NULL, fails = 0`,
+        ).run(uid(), s.endpoint, s.p256dh, s.auth);
+        db.prepare(
+          `DELETE FROM push_subscriptions WHERE user_id = ? AND id NOT IN (
+             SELECT id FROM push_subscriptions WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?)`,
+        ).run(uid(), uid(), MAX_PUSH_SUBSCRIPTIONS);
+      })();
+    },
+
+    /** Remove one of this person's own subscriptions (someone else's endpoint is left alone). */
+    removePushSubscription(endpoint: string): boolean {
+      return db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?').run(endpoint, uid()).changes > 0;
+    },
+
+    pushSubscriptionCount(): number {
+      return db.prepare('SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?').pluck().get(uid()) as number;
+    },
+
+    /** Which notifications this person wants (the defaults when they never chose). */
+    notifySettings(): NotifySettings {
+      return toNotifySettings(db.prepare(`${NOTIFY_SETTINGS_SELECT} WHERE user_id = ?`).get(uid()) as NotifySettingsRow | undefined);
+    },
+
+    setNotifySettings(s: NotifySettings): void {
+      db.prepare(
+        `INSERT INTO notify_settings (user_id, remind_hour, budget, goals, recap, recurring) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET remind_hour = excluded.remind_hour, budget = excluded.budget,
+           goals = excluded.goals, recap = excluded.recap, recurring = excluded.recurring`,
+      ).run(uid(), s.remindHour, s.budget ? 1 : 0, s.goals ? 1 : 0, s.recap ? 1 : 0, s.recurring ? 1 : 0);
+    },
+
+    /** Entries repeating rules made dated `date` (for the opt-in daily digest). */
+    recurringPostedOn(date: string): Array<{ amountCents: number; name: string }> {
+      return db.prepare(
+        `SELECT e.amount_cents AS amountCents, COALESCE(c.name, a.name, '') AS name FROM entries e
+         LEFT JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
+         LEFT JOIN accounts a ON a.id = e.account_id AND a.user_id = e.user_id
+         WHERE e.user_id = ? AND e.recurring_id IS NOT NULL AND e.date = ? ORDER BY e.id`,
+      ).all(uid(), date) as Array<{ amountCents: number; name: string }>;
+    },
+
+    // ---- repeating rules ----
+    /** Active ones first (soonest next), then paused ones. */
+    listRecurring(): RecurringRule[] {
+      return (db.prepare(`${RULE_SELECT} WHERE r.user_id = ? ORDER BY r.paused, r.next_date, r.id`).all(uid()) as RuleRow[]).map(toRule);
+    },
+
+    getRecurring(id: number): RecurringRule | undefined {
+      return ruleRow(id);
+    },
+
+    createRecurring(input: NewRecurring): RecurringResult {
+      const categoryId = input.categoryId ?? null;
+      const accountId = input.accountId ?? null;
+      if (!amountOk(input.amountCents) || input.note.length > 200 || !scheduleOk(input.cadence, input.day, input.nextDate)) {
+        return { ok: false, error: 'invalid' };
+      }
+      return db.transaction((): RecurringResult => {
+        if (!targetOk(input.kind, categoryId, accountId)) return { ok: false, error: 'not_found' };
+        const info = db.prepare(
+          `INSERT INTO recurring (user_id, kind, amount_cents, category_id, account_id, note, cadence, day, next_date)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(uid(), input.kind, input.amountCents, categoryId, accountId, input.note, input.cadence, input.day, input.nextDate);
+        return { ok: true, id: Number(info.lastInsertRowid) };
+      })();
+    },
+
+    /** The kind and (for deposits) the account stay; leave categoryId out to keep it. */
+    updateRecurring(id: number, patch: RecurringPatch): RecurringResult {
+      if (!amountOk(patch.amountCents) || patch.note.length > 200 || !scheduleOk(patch.cadence, patch.day, patch.nextDate)) {
+        return { ok: false, error: 'invalid' };
+      }
+      return db.transaction((): RecurringResult => {
+        const cur = ruleRow(id);
+        if (!cur) return { ok: false, error: 'not_found' };
+        const categoryId = cur.kind === 'deposit' ? null : (patch.categoryId ?? cur.categoryId);
+        if (!targetOk(cur.kind, categoryId, cur.accountId, cur.categoryId)) return { ok: false, error: 'not_found' };
+        db.prepare(
+          `UPDATE recurring SET amount_cents = ?, category_id = ?, note = ?, cadence = ?, day = ?, next_date = ?
+           WHERE id = ? AND user_id = ?`,
+        ).run(patch.amountCents, categoryId, patch.note, patch.cadence, patch.day, patch.nextDate, id, uid());
+        return { ok: true, id };
+      })();
+    },
+
+    /** Entries it already made stay (their link to it is cleared). */
+    deleteRecurring(id: number): boolean {
+      return db.prepare('DELETE FROM recurring WHERE id = ? AND user_id = ?').run(id, uid()).changes > 0;
+    },
+
+    /**
+     * Pause or resume. Resuming doesn't post the dates missed while paused: the next date moves
+     * on to the first one from today, keeping the rule's rhythm.
+     */
+    setPaused(id: number, paused: boolean, today: string): boolean {
+      return db.transaction((): boolean => {
+        const r = ruleRow(id);
+        if (!r) return false;
+        const next = paused ? r.nextDate : catchUp(r, r.nextDate, today);
+        return db.prepare('UPDATE recurring SET paused = ?, next_date = ? WHERE id = ? AND user_id = ?')
+          .run(paused ? 1 : 0, next, id, uid()).changes > 0;
+      })();
+    },
+
+    /**
+     * Post every occurrence that's due (next_date ≤ today) for every running rule, oldest first,
+     * and move each rule's next date on. One transaction per rule; calling it again posts
+     * nothing new. At most MAX_OCCURRENCES per rule per call (the rest come on the next call).
+     * Deposits go through the same checks as Add money: one that's refused (the account was
+     * hidden, say) is skipped and reported, never thrown. Cheap when nothing is due (one
+     * indexed query).
+     */
+    postRecurring(today: string): PostResult {
+      const result: PostResult = { posted: 0, skipped: [] };
+      const due = db.prepare('SELECT id FROM recurring WHERE user_id = ? AND paused = 0 AND next_date <= ? ORDER BY next_date, id')
+        .all(uid(), today) as Array<{ id: number }>;
+      for (const { id } of due) {
+        try {
+          db.transaction(() => {
+            const r = ruleRow(id);
+            if (!r || r.paused || r.nextDate > today) return;
+            const { dates, next } = dueDates(r, r.nextDate, today);
+            for (const date of dates) {
+              if (r.kind === 'deposit') {
+                const d = money.recordDeposit({ accountId: r.accountId ?? 0, amountCents: r.amountCents, date, note: r.note }, today);
+                if (!d.ok) {
+                  result.skipped.push({ ruleId: r.id, date, error: d.error });
+                  continue;
+                }
+                db.prepare('UPDATE entries SET recurring_id = ? WHERE id = ? AND user_id = ?').run(r.id, d.id, uid());
+              } else {
+                if (r.categoryId === null || ownCategoryKind(r.categoryId) !== r.kind) {
+                  result.skipped.push({ ruleId: r.id, date, error: 'not_found' });
+                  continue;
+                }
+                db.prepare(
+                  `INSERT INTO entries (user_id, kind, date, amount_cents, category_id, note, recurring_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                ).run(uid(), r.kind, date, r.amountCents, r.categoryId, r.note, r.id);
+              }
+              result.posted++;
+            }
+            db.prepare('UPDATE recurring SET next_date = ? WHERE id = ? AND user_id = ?').run(next, r.id, uid());
+          })();
+        } catch (err) {
+          result.skipped.push({ ruleId: id, date: today, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+      return result;
+    },
   };
 }
+
+export type RecurringKind = 'expense' | 'income' | 'deposit';
+
+export interface RecurringRule {
+  id: number;
+  kind: RecurringKind;
+  amountCents: number;
+  /** Spending/income rules. */
+  categoryId: number | null;
+  categoryName: string | null;
+  categoryColor: string | null;
+  /** Deposit rules: the savings or investment account. */
+  accountId: number | null;
+  accountName: string | null;
+  note: string;
+  cadence: Cadence;
+  /** monthly: 1–31; weekly/biweekly: 0–6 (Sun–Sat). */
+  day: number;
+  nextDate: string;
+  paused: boolean;
+}
+type RuleRow = Omit<RecurringRule, 'paused'> & { paused: number };
+
+export interface NewRecurring {
+  kind: RecurringKind;
+  amountCents: number;
+  categoryId?: number | null;
+  accountId?: number | null;
+  note: string;
+  cadence: Cadence;
+  day: number;
+  nextDate: string;
+}
+
+export interface RecurringPatch {
+  amountCents: number;
+  categoryId?: number;
+  note: string;
+  cadence: Cadence;
+  day: number;
+  nextDate: string;
+}
+
+export type RecurringResult = { ok: true; id: number } | { ok: false; error: 'not_found' | 'invalid' };
 
 // ---------- money: accounts, payments, moves, interest, goals ----------
 
@@ -501,6 +1061,8 @@ export interface Activity {
   accountName: string | null;
   toAccountId: number | null;
   toAccountName: string | null;
+  /** The repeating rule that posted it, or null. */
+  recurringId: number | null;
 }
 
 export interface SavingsAccount extends MoneyAccount {
@@ -803,7 +1365,10 @@ function moneyMethods(db: Db, uid: () => number) {
         if (!accountRow(id)) return 'not_found';
         const used = sumOf(db.prepare('SELECT COUNT(*) AS n FROM entries WHERE account_id = ? OR to_account_id = ?').get(id, id));
         if (used > 0) return 'has_entries';
+        // its goals go with it (ON DELETE CASCADE): forget their milestones too
+        const goalIds = db.prepare('SELECT id FROM goals WHERE account_id = ? AND user_id = ?').pluck().all(id, uid()) as number[];
         db.prepare('DELETE FROM accounts WHERE id = ? AND user_id = ?').run(id, uid());
+        for (const g of goalIds) forgetBadges(db, uid(), `goal-${g}-`);
         return 'ok';
       })();
     },
@@ -930,7 +1495,7 @@ function moneyMethods(db: Db, uid: () => number) {
         `SELECT e.id, e.kind, e.date, e.amount_cents AS amountCents, e.note,
                 c.name AS categoryName, c.color AS categoryColor,
                 e.account_id AS accountId, a.name AS accountName,
-                e.to_account_id AS toAccountId, t.name AS toAccountName
+                e.to_account_id AS toAccountId, t.name AS toAccountName, e.recurring_id AS recurringId
          FROM entries e
          LEFT JOIN categories c ON c.id = e.category_id
          LEFT JOIN accounts a ON a.id = e.account_id
@@ -983,7 +1548,7 @@ function moneyMethods(db: Db, uid: () => number) {
         `SELECT e.id, e.kind, e.date, e.amount_cents AS amountCents, e.note,
                 c.name AS categoryName, c.color AS categoryColor,
                 e.account_id AS accountId, a.name AS accountName,
-                e.to_account_id AS toAccountId, t.name AS toAccountName
+                e.to_account_id AS toAccountId, t.name AS toAccountName, e.recurring_id AS recurringId
          FROM entries e
          LEFT JOIN categories c ON c.id = e.category_id
          LEFT JOIN accounts a ON a.id = e.account_id
@@ -1060,7 +1625,11 @@ function moneyMethods(db: Db, uid: () => number) {
     },
 
     deleteGoal(id: number): boolean {
-      return db.prepare('DELETE FROM goals WHERE id = ? AND user_id = ?').run(id, uid()).changes > 0;
+      return db.transaction((): boolean => {
+        if (db.prepare('DELETE FROM goals WHERE id = ? AND user_id = ?').run(id, uid()).changes === 0) return false;
+        forgetBadges(db, uid(), `goal-${id}-`);
+        return true;
+      })();
     },
 
     /** With progress worked out. Adds any interest that's due first. */
@@ -1142,8 +1711,16 @@ export type CreateUserResult =
   | { ok: false; error: 'duplicate' };
 
 export function createAuthRepo(db: Db) {
+  /**
+   * Sign someone out everywhere: their sessions, and their devices' push subscriptions (a phone
+   * that was signed out must stop getting their notifications; a phone they're still using
+   * subscribes again on its next signed-in page). Returns how many sessions ended.
+   */
   const destroyUserSessions = (userId: number): number =>
-    db.prepare("DELETE FROM sessions WHERE json_extract(data, '$.userId') = ?").run(userId).changes;
+    db.transaction((): number => {
+      db.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').run(userId);
+      return db.prepare("DELETE FROM sessions WHERE json_extract(data, '$.userId') = ?").run(userId).changes;
+    })();
   return {
     // ---- users ----
     /**
@@ -1241,6 +1818,8 @@ export function createAuthRepo(db: Db) {
     deleteUser(userId: number): boolean {
       return db.transaction(() => {
         db.prepare('DELETE FROM entries WHERE user_id = ?').run(userId);
+        // repeating rules point at categories with RESTRICT: clear them before the cascade
+        db.prepare('DELETE FROM recurring WHERE user_id = ?').run(userId);
         destroyUserSessions(userId);
         return db.prepare('DELETE FROM users WHERE id = ?').run(userId).changes > 0; // the rest cascades
       })();
@@ -1275,10 +1854,385 @@ export function createAuthRepo(db: Db) {
       return db.prepare('DELETE FROM sessions WHERE expires <= ?').run(nowMs).changes;
     },
 
+    /** Everyone out: every session, and every device's push subscription. */
     clearSessions(): number {
-      return db.prepare('DELETE FROM sessions').run().changes;
+      return db.transaction((): number => {
+        db.prepare('DELETE FROM push_subscriptions').run();
+        return db.prepare('DELETE FROM sessions').run().changes;
+      })();
+    },
+
+    /** Signing out on one phone: that browser's subscription stops getting this person's pushes. */
+    removePushSubscription(userId: number, endpoint: string): boolean {
+      return db.prepare('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?').run(userId, endpoint).changes > 0;
     },
   };
 }
 
 export type AuthRepo = ReturnType<typeof createAuthRepo>;
+
+// ---------- shared household goals (not scoped to one person) ----------
+
+/** A shared goal as one person sees it. Never another member's account, balance or entries. */
+export interface SharedGoal {
+  id: number;
+  name: string;
+  targetCents: number;
+  byMonth: string | null;
+  /**
+   * Sum of every member's linked account (savings/investment), as numbers (relabel-only).
+   * 0 when `totalHidden`.
+   */
+  totalCents: number;
+  /** total ÷ target, 0–1 (0 when `totalHidden`). */
+  pct: number;
+  /**
+   * The viewer isn't in the goal and exactly one person is: the total would be that person's
+   * exact balance, so it isn't shown (or sent) to anyone else until a second person joins.
+   */
+  totalHidden: boolean;
+  /** Members' display names (the viewer's own included), by name. */
+  members: string[];
+  /** The viewer's own linked account, or null when they aren't in it. */
+  mine: { accountId: number; accountName: string; balanceCents: number } | null;
+  /** The viewer started it (only they can rename or archive it). */
+  isCreator: boolean;
+}
+
+export interface NewSharedGoal {
+  name: string;
+  targetCents: number;
+  byMonth: string | null;
+}
+
+export type SharedGoalResult = { ok: true; id: number } | { ok: false; error: 'duplicate' | 'invalid' | 'bad_account' };
+export type SharedGoalEdit = 'ok' | 'not_found' | 'forbidden' | 'duplicate' | 'invalid';
+
+const MAX_SHARED_TARGET = 100_000_000_000;
+const sharedTargetOk = (c: number): boolean => Number.isInteger(c) && c > 0 && c <= MAX_SHARED_TARGET;
+const sharedNameOk = (s: string): boolean => s.length >= 1 && s.length <= 60;
+
+/**
+ * Sum of the members' linked accounts for goal `g` (balance SQL bound: entries dated before
+ * `?`). An account counts only while it still belongs to that member and is a savings or
+ * investment account.
+ */
+const SHARED_TOTAL_SQL = `(SELECT COALESCE(SUM(${BALANCE_SQL}), 0) FROM household_members hm
+   JOIN accounts a ON a.id = hm.account_id AND a.user_id = hm.user_id
+   WHERE hm.goal_id = g.id AND a.kind IN ('savings','investment'))`;
+
+/**
+ * Shared household goals. Not tied to the signed-in person through AsyncLocalStorage: every
+ * method takes the viewer's id explicitly and returns only what that viewer may see (the goal,
+ * the total, member names, and their own linked account).
+ */
+export function createHouseholdRepo(db: Db) {
+  interface Row {
+    id: number;
+    name: string;
+    targetCents: number;
+    byMonth: string | null;
+    totalCents: number;
+    isCreator: number;
+    myAccountId: number | null;
+    myAccountName: string | null;
+  }
+  // `before` binds the balance SQL (entries dated before the day after the viewer's today).
+  const SELECT = `
+    SELECT g.id, g.name, g.target_cents AS targetCents, g.by_month AS byMonth,
+           ${SHARED_TOTAL_SQL} AS totalCents,
+           (g.created_by IS NOT NULL AND g.created_by = ?) AS isCreator,
+           me.account_id AS myAccountId,
+           (SELECT a.name FROM accounts a WHERE a.id = me.account_id AND a.user_id = me.user_id) AS myAccountName
+    FROM household_goals g
+    LEFT JOIN household_members me ON me.goal_id = g.id AND me.user_id = ?
+    WHERE g.archived = 0`;
+
+  const myBalance = (viewerId: number, accountId: number, before: string): number =>
+    (db.prepare(`SELECT ${BALANCE_SQL} AS n FROM accounts a WHERE a.id = ? AND a.user_id = ?`).get(before, accountId, viewerId) as
+      { n: number } | undefined)?.n ?? 0;
+
+  const membersOf = (goalId: number): string[] =>
+    db.prepare(
+      `SELECT u.display_name FROM household_members m JOIN users u ON u.id = m.user_id
+       WHERE m.goal_id = ? ORDER BY u.display_name COLLATE NOCASE, u.id`,
+    ).pluck().all(goalId) as string[];
+
+  const toGoal = (viewerId: number, r: Row, before: string): SharedGoal => {
+    const members = membersOf(r.id);
+    const isMember = r.myAccountId !== null;
+    const totalHidden = !isMember && members.length === 1;
+    return {
+      id: r.id,
+      name: r.name,
+      targetCents: r.targetCents,
+      byMonth: r.byMonth,
+      totalCents: totalHidden ? 0 : r.totalCents,
+      pct: totalHidden ? 0 : Math.min(1, Math.max(0, r.totalCents / r.targetCents)),
+      totalHidden,
+      members,
+      mine: r.myAccountId !== null && r.myAccountName !== null
+        ? { accountId: r.myAccountId, accountName: r.myAccountName, balanceCents: myBalance(viewerId, r.myAccountId, before) }
+        : null,
+      isCreator: r.isCreator === 1,
+    };
+  };
+
+  /** The viewer's own open savings/investment account (ownership checked in SQL). */
+  const ownSavingAccount = (viewerId: number, accountId: number): boolean =>
+    db.prepare(
+      `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ? AND user_id = ? AND kind IN ('savings','investment') AND archived = 0)`,
+    ).pluck().get(accountId, viewerId) === 1;
+
+  /** Join (or switch the linked account). Ownership of the account is part of the INSERT. */
+  const joinStmt = db.prepare(
+    `INSERT INTO household_members (goal_id, user_id, account_id)
+     SELECT g.id, a.user_id, a.id FROM household_goals g, accounts a
+     WHERE g.id = ? AND g.archived = 0
+       AND a.id = ? AND a.user_id = ? AND a.kind IN ('savings','investment') AND a.archived = 0
+     ON CONFLICT (goal_id, user_id) DO UPDATE SET account_id = excluded.account_id`,
+  );
+
+  const creatorCheck = (viewerId: number, goalId: number): 'ok' | 'not_found' | 'forbidden' => {
+    const row = db.prepare('SELECT created_by AS createdBy FROM household_goals WHERE id = ? AND archived = 0').get(goalId) as
+      { createdBy: number | null } | undefined;
+    if (!row) return 'not_found';
+    return row.createdBy !== null && row.createdBy === viewerId ? 'ok' : 'forbidden';
+  };
+
+  const self = {
+    /** Every open shared goal (everyone sees the list), by name. */
+    list(viewerId: number, today: string): SharedGoal[] {
+      const before = nextDay(today);
+      return (db.prepare(`${SELECT} ORDER BY g.name COLLATE NOCASE`).all(before, viewerId, viewerId) as Row[])
+        .map((r) => toGoal(viewerId, r, before));
+    },
+
+    get(viewerId: number, goalId: number, today: string): SharedGoal | undefined {
+      const before = nextDay(today);
+      const r = db.prepare(`${SELECT} AND g.id = ?`).get(before, viewerId, viewerId, goalId) as Row | undefined;
+      return r ? toGoal(viewerId, r, before) : undefined;
+    },
+
+    /** Progress of the open goals the viewer is in (for hh-<id>-<pct> badges). */
+    progressFor(viewerId: number, today: string): Array<{ id: number; pct: number }> {
+      return (db.prepare(
+        `SELECT g.id, g.target_cents AS target, ${SHARED_TOTAL_SQL} AS total
+         FROM household_goals g JOIN household_members me ON me.goal_id = g.id AND me.user_id = ?
+         WHERE g.archived = 0 ORDER BY g.id`,
+      ).all(nextDay(today), viewerId) as Array<{ id: number; target: number; total: number }>)
+        .map((g) => ({ id: g.id, pct: Math.min(1, Math.max(0, g.total / g.target)) }));
+    },
+
+    /** People in an open goal (to award badges / notify everyone). */
+    memberIds(goalId: number): number[] {
+      return db.prepare(
+        `SELECT m.user_id FROM household_members m JOIN household_goals g ON g.id = m.goal_id
+         WHERE m.goal_id = ? AND g.archived = 0 ORDER BY m.user_id`,
+      ).pluck().all(goalId) as number[];
+    },
+
+    /** Anyone can start one; with `accountId` the starter joins it with that account. */
+    create(viewerId: number, input: NewSharedGoal, accountId: number | null = null): SharedGoalResult {
+      const name = input.name.trim();
+      if (!sharedNameOk(name) || !sharedTargetOk(input.targetCents) || (input.byMonth !== null && !isMonth(input.byMonth))) {
+        return { ok: false, error: 'invalid' };
+      }
+      return db.transaction((): SharedGoalResult => {
+        if (accountId !== null && !ownSavingAccount(viewerId, accountId)) return { ok: false, error: 'bad_account' };
+        let id: number;
+        try {
+          id = Number(db.prepare('INSERT INTO household_goals (name, target_cents, by_month, created_by) VALUES (?, ?, ?, ?)')
+            .run(name, input.targetCents, input.byMonth, viewerId).lastInsertRowid);
+        } catch (err) {
+          if (isConstraint(err, 'UNIQUE')) return { ok: false, error: 'duplicate' };
+          throw err;
+        }
+        if (accountId !== null && joinStmt.run(id, accountId, viewerId).changes === 0) throw new Error('join after create failed');
+        return { ok: true, id };
+      })();
+    },
+
+    /** Join with one of the viewer's own savings/investment accounts (or switch it). */
+    join(viewerId: number, goalId: number, accountId: number): 'ok' | 'not_found' | 'bad_account' {
+      return db.transaction(() => {
+        if (db.prepare('SELECT EXISTS (SELECT 1 FROM household_goals WHERE id = ? AND archived = 0)').pluck().get(goalId) !== 1) {
+          return 'not_found' as const;
+        }
+        return joinStmt.run(goalId, accountId, viewerId).changes > 0 ? 'ok' as const : 'bad_account' as const;
+      })();
+    },
+
+    /** Leave anytime: the viewer's account stops counting toward the total. */
+    leave(viewerId: number, goalId: number): boolean {
+      return db.prepare('DELETE FROM household_members WHERE goal_id = ? AND user_id = ?').run(goalId, viewerId).changes > 0;
+    },
+
+    /** Creator only: name, target and month. */
+    update(viewerId: number, goalId: number, input: NewSharedGoal): SharedGoalEdit {
+      const name = input.name.trim();
+      if (!sharedNameOk(name) || !sharedTargetOk(input.targetCents) || (input.byMonth !== null && !isMonth(input.byMonth))) {
+        return 'invalid';
+      }
+      return db.transaction((): SharedGoalEdit => {
+        const c = creatorCheck(viewerId, goalId);
+        if (c !== 'ok') return c;
+        try {
+          db.prepare('UPDATE household_goals SET name = ?, target_cents = ?, by_month = ? WHERE id = ? AND created_by = ? AND archived = 0')
+            .run(name, input.targetCents, input.byMonth, goalId, viewerId);
+        } catch (err) {
+          if (isConstraint(err, 'UNIQUE')) return 'duplicate';
+          throw err;
+        }
+        return 'ok';
+      })();
+    },
+
+    /** Creator only: hides it for everyone (badges already earned stay). */
+    archive(viewerId: number, goalId: number): 'ok' | 'not_found' | 'forbidden' {
+      return db.transaction(() => {
+        const c = creatorCheck(viewerId, goalId);
+        if (c !== 'ok') return c;
+        db.prepare('UPDATE household_goals SET archived = 1 WHERE id = ? AND created_by = ?').run(goalId, viewerId);
+        return 'ok' as const;
+      })();
+    },
+  };
+  return self;
+}
+
+export type HouseholdRepo = ReturnType<typeof createHouseholdRepo>;
+
+// ---------------------------------------------------------------- notifier (cross-user)
+
+export interface PushTarget {
+  id: number;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
+export interface NotifyPerson {
+  id: number;
+  /** NULL = the server's TZ / CURRENCY. */
+  timeZone: string | null;
+  currency: string | null;
+  subscriptions: number;
+  settings: NotifySettings;
+}
+
+/**
+ * What the push scheduler needs across people, and nothing more: who exists (id, zone,
+ * currency, how many devices, their notification choices), each person's subscriptions, the
+ * dedupe log, and server-wide values (the VAPID keys). Each person's own data is read through
+ * `createRepo(db, id)`, which stays limited to that person.
+ */
+/** A device is dropped after this many failed sends in a row… */
+export const PUSH_MAX_FAILS = 10;
+/** …when it also hasn't taken a push for this many days. */
+export const PUSH_STALE_DAYS = 7;
+
+export function createNotifyRepo(db: Db) {
+  return {
+    /** A server-wide value (VAPID keys, the app's https origin), or undefined. */
+    serverValue(name: string): string | undefined {
+      return db.prepare('SELECT value FROM server_keys WHERE name = ?').pluck().get(name) as string | undefined;
+    },
+
+    /**
+     * Store values only if none of the names is set yet (all or nothing), then return what is
+     * stored. Two processes racing both end up with the same values.
+     */
+    initServerValues(values: Record<string, string>): Record<string, string> {
+      return db.transaction(() => {
+        const names = Object.keys(values);
+        const have = names.filter((n) => db.prepare('SELECT EXISTS (SELECT 1 FROM server_keys WHERE name = ?)').pluck().get(n) === 1);
+        if (have.length === 0) {
+          const ins = db.prepare('INSERT INTO server_keys (name, value) VALUES (?, ?)');
+          for (const n of names) ins.run(n, values[n]);
+        }
+        const out: Record<string, string> = {};
+        for (const n of names) {
+          const v = db.prepare('SELECT value FROM server_keys WHERE name = ?').pluck().get(n) as string | undefined;
+          if (v !== undefined) out[n] = v;
+        }
+        return out;
+      })();
+    },
+
+    /** Set a server-wide value once; returns the stored one (the first writer wins). */
+    initServerValue(name: string, value: string): string {
+      db.prepare('INSERT OR IGNORE INTO server_keys (name, value) VALUES (?, ?)').run(name, value);
+      return db.prepare('SELECT value FROM server_keys WHERE name = ?').pluck().get(name) as string;
+    },
+
+    /** Everyone, with their zone, currency, device count and notification choices. */
+    people(): NotifyPerson[] {
+      const rows = db.prepare(
+        `SELECT u.id, u.time_zone AS timeZone, u.currency,
+                (SELECT COUNT(*) FROM push_subscriptions p WHERE p.user_id = u.id) AS subscriptions,
+                s.user_id IS NOT NULL AS hasSettings, s.remind_hour AS remindHour, s.budget, s.goals, s.recap, s.recurring
+         FROM users u LEFT JOIN notify_settings s ON s.user_id = u.id ORDER BY u.id`,
+      ).all() as Array<{ id: number; timeZone: string | null; currency: string | null; subscriptions: number; hasSettings: number } & NotifySettingsRow>;
+      return rows.map((r) => ({
+        id: r.id,
+        timeZone: r.timeZone,
+        currency: r.currency,
+        subscriptions: r.subscriptions,
+        settings: toNotifySettings(r.hasSettings === 1 ? r : undefined),
+      }));
+    },
+
+    /** One person's devices. */
+    subscriptions(userId: number): PushTarget[] {
+      return db.prepare('SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ? ORDER BY id')
+        .all(userId) as PushTarget[];
+    },
+
+    pushDelivered(id: number, at: string): void {
+      db.prepare('UPDATE push_subscriptions SET last_ok_at = ?, fails = 0 WHERE id = ?').run(at, id);
+    },
+
+    /**
+     * One more failed send (a delivery resets the count). A device that keeps failing for
+     * anything but 404/410 (403 after a key change, 400, 413…) is dropped once it has failed
+     * PUSH_MAX_FAILS times in a row and hasn't taken a push for PUSH_STALE_DAYS (counted from
+     * when it subscribed if it never has). True: it was removed. The phone subscribes again the
+     * next time the app is opened.
+     */
+    pushFailed(id: number, at: string): boolean {
+      return db.transaction((): boolean => {
+        db.prepare('UPDATE push_subscriptions SET fails = fails + 1 WHERE id = ?').run(id);
+        return db.prepare(
+          `DELETE FROM push_subscriptions WHERE id = ? AND fails >= ?
+             AND COALESCE(last_ok_at, created_at) < datetime(?, ?)`,
+        ).run(id, PUSH_MAX_FAILS, at, `-${PUSH_STALE_DAYS} days`).changes > 0;
+      })();
+    },
+
+    /** The push service says this subscription is gone (404/410). */
+    removeSubscription(id: number): void {
+      db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(id);
+    },
+
+    /** Dedupe: true the first time `key` is claimed for this person, false ever after (until pruned). */
+    claim(userId: number, key: string, at: string): boolean {
+      return db.prepare('INSERT OR IGNORE INTO notify_log (user_id, key, sent_at) VALUES (?, ?, ?)').run(userId, key, at).changes > 0;
+    },
+
+    /** Give claims back (a push that reached no device), so the next tick can try again. */
+    release(userId: number, keys: string[]): void {
+      const del = db.prepare('DELETE FROM notify_log WHERE user_id = ? AND key = ?');
+      db.transaction(() => {
+        for (const k of keys) del.run(userId, k);
+      })();
+    },
+
+    /** Forget dedupe rows older than `before` ('YYYY-MM-DD HH:MM:SS', UTC). */
+    pruneLog(before: string): number {
+      return db.prepare('DELETE FROM notify_log WHERE sent_at < ?').run(before).changes;
+    },
+  };
+}
+
+export type NotifyRepo = ReturnType<typeof createNotifyRepo>;

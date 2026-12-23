@@ -1,17 +1,27 @@
 <div class="sheet-head">
   <h2><%= title %></h2>
-  <a class="icon-btn" href="/entries?month=<%= month %>" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+  <a class="icon-btn" href="<%= closeHref %>" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
 </div>
-<form method="post" action="<%= action %>" hx-post="<%= action %>" hx-target="#entries-view" hx-swap="outerHTML" class="sheet-form">
+<%# The response decides where it lands (HX-Retarget): errors and "add another" re-render this
+    form in the sheet; a save closes it, refreshes the page underneath and shows a toast.
+    data-cat-picked: a category is already chosen (editing, or a failed save): category memory
+    in app.js must not change it. %>
+<form method="post" action="<%= action %>" hx-post="<%= action %>" hx-target="#sheet-body" hx-swap="innerHTML" class="sheet-form"<% if (values.categoryId) { %> data-cat-picked="1"<% } %>>
   <input type="hidden" name="_csrf" value="<%= csrf %>">
   <input type="hidden" name="month" value="<%= month %>">
+  <% if (back) { %><input type="hidden" name="back" value="<%= back %>"><% } %>
 
-  <fieldset class="seg">
-    <legend class="sr-only">Type</legend>
-    <label><input type="radio" name="type" value="expense"<%= values.type !== 'income' ? ' checked' : '' %>><span>Expense</span></label>
-    <label><input type="radio" name="type" value="income"<%= values.type === 'income' ? ' checked' : '' %>><span>Income</span></label>
-  </fieldset>
-  <% if (errors.type) { %><p class="msg msg-error" role="alert"><%= errors.type %></p><% } %>
+  <% if (lastSaved) { %><p class="notice" role="status"><%= lastSaved %></p><% } %>
+
+  <% if (favorites.length) { %>
+    <p class="lab">Favorites</p>
+    <div class="chips favs">
+      <% favorites.forEach(function (f) { %>
+        <button type="button" class="fav cat-<%= f.categoryId %>" data-fav-type="<%= f.kind %>" data-fav-cat="<%= f.categoryId %>"
+                data-fav-amount="<%= f.amount %>" data-fav-note="<%= f.note %>"><i class="dot" aria-hidden="true"></i><%= f.label %></button>
+      <% }); %>
+    </div>
+  <% } %>
 
   <div class="amount<%= errors.amount ? ' has-error' : '' %>">
     <span class="cur" aria-hidden="true"><%= symbol %></span>
@@ -19,6 +29,13 @@
            value="<%= values.amount %>" required<%= entryId ? '' : ' autofocus' %>>
   </div>
   <% if (errors.amount) { %><p class="msg msg-error" role="alert"><%= errors.amount %></p><% } %>
+
+  <fieldset class="seg">
+    <legend class="sr-only">Type</legend>
+    <label><input type="radio" name="type" value="expense"<%= values.type !== 'income' ? ' checked' : '' %>><span>Expense</span></label>
+    <label><input type="radio" name="type" value="income"<%= values.type === 'income' ? ' checked' : '' %>><span>Income</span></label>
+  </fieldset>
+  <% if (errors.type) { %><p class="msg msg-error" role="alert"><%= errors.type %></p><% } %>
 
   <p class="lab">Category</p>
   <div class="chips" role="radiogroup" aria-label="Category">
@@ -35,13 +52,33 @@
   <input id="entry-date" class="field" type="date" name="date" value="<%= values.date %>" required>
   <% if (errors.date) { %><p class="msg msg-error" role="alert"><%= errors.date %></p><% } %>
 
+  <% if (!entryId) { %>
+    <label class="lab" for="entry-repeat">Repeat</label>
+    <select id="entry-repeat" class="field<%= errors.repeat ? ' has-error' : '' %>" name="repeat">
+      <% repeatOptions.forEach(function (o) { %>
+        <option value="<%= o.value %>"<%= o.value === values.repeat ? ' selected' : '' %>><%= o.label %></option>
+      <% }); %>
+    </select>
+    <% if (errors.repeat) { %><p class="msg msg-error" role="alert"><%= errors.repeat %></p><% } %>
+  <% } %>
+
   <label class="lab" for="entry-note">Note (optional)</label>
-  <input id="entry-note" class="field" name="note" maxlength="200" autocomplete="off" placeholder="What was it for?" value="<%= values.note %>">
+  <input id="entry-note" class="field" name="note" maxlength="200" autocomplete="off" placeholder="What was it for?" value="<%= values.note %>" list="entry-notes">
+  <%# Category memory: each recent note with the category it was last used with, per type. %>
+  <datalist id="entry-notes">
+    <% notes.forEach(function (n) { %>
+      <option value="<%= n.note %>" data-expense="<%= n.expense === null ? '' : n.expense %>" data-income="<%= n.income === null ? '' : n.income %>"></option>
+    <% }); %>
+  </datalist>
   <% if (errors.note) { %><p class="msg msg-error" role="alert"><%= errors.note %></p><% } %>
 
   <button type="submit" class="btn btn-primary">Save</button>
+  <% if (!entryId) { %>
+    <button type="submit" name="another" value="1" class="btn btn-secondary">Save &amp; add another</button>
+  <% } %>
   <% if (entryId) { %>
-    <a class="btn btn-danger" href="/entries/<%= entryId %>/delete?month=<%= month %>"
-       hx-get="/entries/<%= entryId %>/delete?month=<%= month %>" hx-target="#sheet-body">Delete entry</a>
+    <%# No JavaScript: the link opens the "Delete this entry?" page. htmx: deletes at once, with Undo. %>
+    <a class="btn btn-danger" href="/entries/<%= entryId %>/delete?month=<%= month %><%= back ? '&back=' + encodeURIComponent(back) : '' %>"
+       hx-post="/entries/<%= entryId %>/delete" hx-target="#toast" hx-swap="innerHTML">Delete entry</a>
   <% } %>
 </form>

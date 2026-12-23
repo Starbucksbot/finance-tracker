@@ -1,4 +1,5 @@
 <div id="entries-view">
+  <%- include('refresh', { view: 'entries-view', here: '/entries?month=' + month }) %>
   <header class="month-bar">
     <a class="step" href="/entries?month=<%= prev %>" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
     <h1><%= monthTitle %></h1>
@@ -26,7 +27,7 @@
              hx-get="/entries/<%= e.id %>/edit?month=<%= month %>" hx-target="#sheet-body">
             <span class="av cat-<%= e.categoryId %>" aria-hidden="true"><%= Array.from(e.categoryName)[0].toUpperCase() %></span>
             <span class="row-text">
-              <strong><%= e.categoryName %></strong>
+              <strong><%= e.categoryName %><% if (e.recurringId) { %><%- include('repeat-icon') %><% } %></strong>
               <% if (e.note) { %><small><%= e.note %></small><% } %>
             </span>
             <% const inc = e.categoryKind === 'income'; %>
@@ -37,7 +38,4 @@
     </ul>
   <% }); %>
 
-  <a class="fab" href="/entries/new?month=<%= month %>" hx-get="/entries/new?month=<%= month %>" hx-target="#sheet-body">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add
-  </a>
 </div>

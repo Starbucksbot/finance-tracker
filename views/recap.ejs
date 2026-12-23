@@ -1,0 +1,61 @@
+<%- include('partials/head', { title, csrf }) %>
+<main class="page has-nav">
+  <a class="back" href="/more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>More</a>
+  <header class="month-bar">
+    <a class="step" href="/recap?month=<%= prev %>" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
+    <h1><%= monthTitle %></h1>
+    <% if (next) { %>
+      <a class="step" href="/recap?month=<%= next %>" aria-label="Next month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+    <% } else { %>
+      <span class="step off" aria-hidden="true"></span>
+    <% } %>
+  </header>
+
+  <div class="cards">
+    <div class="card"><small>Income</small><strong class="inc"><%= money(totals.incomeCents) %></strong></div>
+    <div class="card"><small>Spent</small><strong><%= money(totals.spentCents) %></strong></div>
+    <div class="card"><small>Saved</small><strong class="<%= savedCents < 0 ? 'neg' : 'inc' %>"><%= savedCents < 0 ? '−' + money(-savedCents) : money(savedCents) %></strong></div>
+    <div class="card"><small>Savings rate</small><strong><%= savingsRatePct === null ? '—' : savingsRatePct + '%' %></strong></div>
+  </div>
+
+  <ul class="recap-list">
+    <li>
+      <small>Spent vs <%= prevTitle %></small>
+      <% if (vsPrevCents === 0) { %>
+        <strong>The same</strong>
+      <% } else { %>
+        <strong class="<%= vsPrevCents > 0 ? 'neg' : 'inc' %>"><%= vsPrevCents > 0 ? '+' : '−' %><%= money(Math.abs(vsPrevCents)) %><% if (vsPrevPct !== null) { %> (<%= vsPrevPct > 0 ? '+' : '−' %><%= Math.abs(vsPrevPct) %>%)<% } %></strong>
+        <span><%= vsPrevCents > 0 ? 'more' : 'less' %> than <%= prevTitle %></span>
+      <% } %>
+    </li>
+    <li>
+      <small>Biggest category</small>
+      <% if (biggest) { %>
+        <strong><%= biggest.name %></strong><span><%= money(biggest.cents) %></span>
+      <% } else { %>
+        <strong>No spending</strong>
+      <% } %>
+    </li>
+    <li><small>No-spend days</small><strong><%= noSpendDays %></strong></li>
+    <li><small>Longest streak in <%= monthOnly %></small><strong><%= longestStreak %> <%= longestStreak === 1 ? 'day' : 'days' %></strong></li>
+  </ul>
+
+  <section class="panel" aria-labelledby="h-rbadges">
+    <h2 id="h-rbadges">Badges from <%= monthOnly %></h2>
+    <% if (!badges.length) { %>
+      <p class="muted pad">No badges this month.</p>
+    <% } else { %>
+      <ul class="badges">
+        <% badges.forEach(function (b) { %>
+          <li class="badge">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="6"/><path d="m8.5 14-1.5 7 5-3 5 3-1.5-7"/></svg>
+            <span class="row-text"><strong><%= b.name %></strong><small><%= b.description %></small></span>
+          </li>
+        <% }); %>
+      </ul>
+    <% } %>
+  </section>
+  <p class="note">Saved is what you added to savings and investments minus what you took out.</p>
+</main>
+<%- include('partials/nav') %>
+<%- include('partials/foot') %>

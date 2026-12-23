@@ -220,6 +220,109 @@ CREATE TABLE budgets (
      CREATE INDEX entries_to_account ON entries(to_account_id, date);
      -- interest at most once per account per month
      CREATE UNIQUE INDEX entries_interest_once ON entries(account_id, substr(date, 1, 7)) WHERE kind = 'interest';`,
+
+    // 8: repeating entries, habits (check-ins, badges), shared household goals and Android push.
+    // Not deployed yet: later build steps may amend this migration instead of adding a 9th.
+    `CREATE TABLE recurring (
+       id           INTEGER PRIMARY KEY,
+       user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       kind         TEXT NOT NULL CHECK (kind IN ('expense','income','deposit')),
+       amount_cents INTEGER NOT NULL CHECK (amount_cents BETWEEN 1 AND 10000000),
+       category_id  INTEGER REFERENCES categories(id) ON DELETE RESTRICT, -- expense/income only
+       account_id   INTEGER REFERENCES accounts(id) ON DELETE CASCADE,    -- deposit only (savings/investment)
+       note         TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 200),
+       cadence      TEXT NOT NULL CHECK (cadence IN ('monthly','weekly','biweekly')),
+       -- monthly: day of the month 1–31 (clamped to the month's last day); weekly/biweekly: 0–6 = Sun–Sat
+       day          INTEGER NOT NULL CHECK (CASE WHEN cadence = 'monthly' THEN day BETWEEN 1 AND 31
+                                                 ELSE day BETWEEN 0 AND 6 END),
+       next_date    TEXT NOT NULL CHECK (next_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+       paused       INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+       created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+       CHECK ((kind IN ('expense','income')) = (category_id IS NOT NULL)),
+       CHECK ((kind = 'deposit') = (account_id IS NOT NULL))
+     );
+     CREATE INDEX recurring_user ON recurring(user_id);
+     CREATE INDEX recurring_due ON recurring(user_id, paused, next_date);
+     CREATE INDEX recurring_category ON recurring(category_id);
+     CREATE INDEX recurring_account ON recurring(account_id);
+
+     ALTER TABLE entries ADD COLUMN recurring_id INTEGER REFERENCES recurring(id) ON DELETE SET NULL;
+     CREATE INDEX entries_recurring ON entries(recurring_id);
+
+     -- "Nothing spent today"
+     CREATE TABLE checkins (
+       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       date    TEXT NOT NULL CHECK (date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+       PRIMARY KEY (user_id, date)
+     );
+
+     -- earned once, never revoked; the code embeds the period/target (streak-30, under-budget-2026-11, goal-12-50)
+     CREATE TABLE badges (
+       user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       code      TEXT NOT NULL CHECK (length(code) BETWEEN 1 AND 80),
+       earned_on TEXT NOT NULL CHECK (earned_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+       seen      INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
+       PRIMARY KEY (user_id, code)
+     );
+
+     -- shared goals: everyone sees the list and the total, never another member's account or entries
+     CREATE TABLE household_goals (
+       id           INTEGER PRIMARY KEY,
+       name         TEXT NOT NULL COLLATE NOCASE CHECK (length(name) BETWEEN 1 AND 60), -- unique among open goals (below)
+       target_cents INTEGER NOT NULL CHECK (target_cents BETWEEN 1 AND 100000000000),
+       by_month     TEXT CHECK (by_month IS NULL OR by_month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+       created_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+       created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+       archived     INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))
+     );
+     -- a removed (archived) goal's name can be used again
+     CREATE UNIQUE INDEX household_goals_open_name ON household_goals(name COLLATE NOCASE) WHERE archived = 0;
+     CREATE TABLE household_members (
+       goal_id    INTEGER NOT NULL REFERENCES household_goals(id) ON DELETE CASCADE,
+       user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, -- the member's own savings/investment
+       joined_at  TEXT NOT NULL DEFAULT (datetime('now')),
+       PRIMARY KEY (goal_id, user_id)
+     );
+     CREATE INDEX household_members_user ON household_members(user_id);
+     CREATE INDEX household_members_account ON household_members(account_id);
+
+     CREATE TABLE push_subscriptions (
+       id         INTEGER PRIMARY KEY,
+       user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       endpoint   TEXT NOT NULL UNIQUE CHECK (length(endpoint) BETWEEN 1 AND 1000),
+       p256dh     TEXT NOT NULL CHECK (length(p256dh) BETWEEN 1 AND 200),
+       auth       TEXT NOT NULL CHECK (length(auth) BETWEEN 1 AND 100),
+       created_at TEXT NOT NULL DEFAULT (datetime('now')),
+       last_ok_at TEXT,
+       fails      INTEGER NOT NULL DEFAULT 0 CHECK (fails >= 0)
+     );
+     CREATE INDEX push_subscriptions_user ON push_subscriptions(user_id);
+
+     -- a missing row means the defaults below
+     CREATE TABLE notify_settings (
+       user_id     INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+       remind_hour INTEGER DEFAULT 20 CHECK (remind_hour IS NULL OR remind_hour BETWEEN 0 AND 23), -- local; NULL = off
+       budget      INTEGER NOT NULL DEFAULT 1 CHECK (budget IN (0, 1)),
+       goals       INTEGER NOT NULL DEFAULT 1 CHECK (goals IN (0, 1)),
+       recap       INTEGER NOT NULL DEFAULT 1 CHECK (recap IN (0, 1)),
+       recurring   INTEGER NOT NULL DEFAULT 0 CHECK (recurring IN (0, 1))
+     );
+
+     -- every push is deduped through here; rows older than 120 days are pruned
+     CREATE TABLE notify_log (
+       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       key     TEXT NOT NULL CHECK (length(key) BETWEEN 1 AND 120),
+       sent_at TEXT NOT NULL DEFAULT (datetime('now')),
+       PRIMARY KEY (user_id, key)
+     );
+     CREATE INDEX notify_log_sent ON notify_log(sent_at);
+
+     -- server-wide values generated on first use (the VAPID key pair, the app's https origin)
+     CREATE TABLE server_keys (
+       name  TEXT PRIMARY KEY,
+       value TEXT NOT NULL
+     );`,
   ];
 }
 

@@ -1,0 +1,8 @@
+<div class="sheet-head"><h2>Stop repeating?</h2></div>
+<p class="muted"><%= ruleTitle %>, <%= money(rule.amountCents) %>, <%= schedule.charAt(0).toLowerCase() + schedule.slice(1) %>. Entries it already added stay.</p>
+<form method="post" action="/recurring/<%= rule.id %>/delete" hx-post="/recurring/<%= rule.id %>/delete"
+      hx-target="#recurring-view" hx-swap="outerHTML" class="sheet-form">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <button type="submit" class="btn btn-danger">Stop repeating</button>
+  <a class="btn btn-secondary" href="/recurring" data-close-sheet>Keep it</a>
+</form>

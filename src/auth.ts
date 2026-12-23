@@ -11,6 +11,8 @@ declare module 'express-session' {
     /** The signed-in account. */
     userId?: number;
     csrf?: string;
+    /** This browser's push endpoint, once it subscribed in this session (removed on sign-out). */
+    pushEndpoint?: string;
   }
 }
 

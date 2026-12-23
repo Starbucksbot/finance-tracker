@@ -1,0 +1,500 @@
+import { createECDH, randomBytes } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { openDb, type Db } from '../src/db/index.js';
+import { createAuthRepo, createHouseholdRepo, createNotifyRepo, createRepo, type Repo } from '../src/db/repo.js';
+import { createNotifier, type PushPayload, type SendFn } from '../src/notifier.js';
+import { b64url, type PushResult } from '../src/webpush.js';
+import { hourIn } from '../src/months.js';
+
+const CONFIG = { TZ: 'America/New_York', CURRENCY: 'USD' };
+
+/** A subscription a browser could have made (real P-256 key, 16-byte auth). */
+function fakeSubscription(endpoint: string) {
+  const ecdh = createECDH('prime256v1');
+  ecdh.generateKeys();
+  return { endpoint, p256dh: b64url.encode(ecdh.getPublicKey()), auth: b64url.encode(randomBytes(16)) };
+}
+
+interface Sent { endpoint: string; payload: PushPayload }
+
+function setup(opts: { answer?: (endpoint: string) => PushResult | Promise<PushResult> } = {}) {
+  const db: Db = openDb(':memory:');
+  const auth = createAuthRepo(db);
+  const mk = (username: string, tz: string | null = null): number => {
+    const r = auth.createUser({ username, displayName: username, passwordHash: 'h' });
+    if (!r.ok) throw new Error('dup');
+    if (tz) auth.setPreferences(r.id, { currency: 'USD', timeZone: tz });
+    return r.id;
+  };
+  let clock = new Date('2026-12-22T12:00:00Z');
+  const sent: Sent[] = [];
+  const send: SendFn = async (sub, payload) => {
+    sent.push({ endpoint: sub.endpoint, payload });
+    return opts.answer ? opts.answer(sub.endpoint) : 'ok';
+  };
+  const logs: string[] = [];
+  const notifier = createNotifier({ db, config: CONFIG, send, now: () => clock, log: (m) => logs.push(m) });
+  notifier.recordOrigin('https://home.example.ts.net:10000');
+  const subscribe = (userId: number, endpoint: string): void =>
+    createRepo(db, userId).savePushSubscription(fakeSubscription(endpoint));
+  /** Set the clock (UTC) and run one tick; returns what was sent in it. */
+  const tickAt = async (iso: string): Promise<Sent[]> => {
+    clock = new Date(iso);
+    const before = sent.length;
+    await notifier.tick();
+    return sent.slice(before);
+  };
+  return { db, mk, notifier, sent, subscribe, tickAt, logs, setClock: (iso: string) => { clock = new Date(iso); } };
+}
+
+const EP = (n: string) => `https://fcm.googleapis.com/fcm/send/${n}`;
+const cat = (r: Repo, name: string): number => r.listCategories({ kind: 'expense' }).find((c) => c.name === name)!.id;
+/** Lock-screen text must not carry money amounts. */
+const noMoney = (s: Sent[]) => s.every((m) => !/[$€]\s?\d|\d[.,]\d\d/.test(`${m.payload.title} ${m.payload.body}`));
+
+describe('notifier: daily reminder', () => {
+  it('only at the chosen hour, in the person\'s own zone, only with no activity, once a day', async () => {
+    const t = setup();
+    const ny = t.mk('ny'); // server default zone: America/New_York, 20:00 = 01:00Z
+    const paris = t.mk('paris', 'Europe/Paris'); // 20:00 Paris = 19:00Z
+    t.subscribe(ny, EP('ny'));
+    t.subscribe(paris, EP('paris'));
+
+    expect(await t.tickAt('2026-12-23T00:55:00Z')).toEqual([]); // 19:55 in New York
+    const at20 = await t.tickAt('2026-12-23T01:00:00Z'); // 20:00 in New York, 02:00 in Paris
+    expect(at20).toHaveLength(1);
+    expect(at20[0]).toMatchObject({ endpoint: EP('ny'), payload: { title: 'Daily check-in', body: "Log today's spending.", url: '/add' } });
+    expect(await t.tickAt('2026-12-23T01:05:00Z')).toEqual([]); // once per day
+    expect(await t.tickAt('2026-12-23T01:55:00Z')).toEqual([]);
+
+    // Paris gets theirs at 20:00 Paris time
+    const parisAt20 = await t.tickAt('2026-12-23T19:00:00Z');
+    expect(parisAt20.map((s) => s.endpoint)).toEqual([EP('paris')]);
+
+    // the next day again
+    expect((await t.tickAt('2026-12-24T01:00:00Z')).map((s) => s.endpoint)).toEqual([EP('ny')]);
+  });
+
+  it('not when today already has activity; mentions the streak when there is one', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    const groceries = cat(r, 'Groceries');
+    r.createEntry({ date: '2026-12-20', amountCents: 500, categoryId: groceries, note: '' });
+    r.checkIn('2026-12-21');
+    const remind = await t.tickAt('2026-12-23T01:00:00Z'); // 20:00 on Dec 22 in New York
+    expect(remind).toHaveLength(1);
+    expect(remind[0]!.payload.body).toBe('Keep your 2-day streak — log today or tap Nothing spent.');
+
+    r.checkIn('2026-12-23');
+    expect(await t.tickAt('2026-12-24T01:00:00Z')).toEqual([]); // the 23rd was logged
+  });
+
+  it('respects the hour and off setting', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    r.setNotifySettings({ remindHour: 7, budget: true, goals: true, recap: true, recurring: false });
+    expect(await t.tickAt('2026-12-23T01:00:00Z')).toEqual([]);
+    expect(await t.tickAt('2026-12-23T12:00:00Z')).toHaveLength(1); // 07:00 New York
+    r.setNotifySettings({ remindHour: null, budget: true, goals: true, recap: true, recurring: false });
+    expect(await t.tickAt('2026-12-24T12:00:00Z')).toEqual([]);
+  });
+
+  it('nothing for people without a device, and nothing before anyone subscribed over https', async () => {
+    const t = setup();
+    t.mk('nodevice');
+    expect(await t.tickAt('2026-12-23T01:00:00Z')).toEqual([]);
+
+    const db = openDb(':memory:');
+    const id = createAuthRepo(db).createUser({ username: 'xx', displayName: 'xx', passwordHash: 'h' });
+    if (!id.ok) throw new Error('dup');
+    createRepo(db, id.id).savePushSubscription(fakeSubscription(EP('x')));
+    const sent: string[] = [];
+    const n = createNotifier({ db, config: CONFIG, now: () => new Date('2026-12-23T01:00:00Z'), send: async (s) => { sent.push(s.endpoint); return 'ok'; } });
+    await n.tick();
+    expect(sent).toEqual([]);
+    // …and the reminder wasn't used up: it goes once the origin is known
+    n.recordOrigin('https://home.example.ts.net:10000');
+    await n.tick();
+    expect(sent).toEqual([EP('x')]);
+  });
+});
+
+describe('notifier: budget alerts', () => {
+  it('80 % and 100 % once each, no amounts on the lock screen', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    const groceries = cat(r, 'Groceries');
+    r.setBudget(groceries, '2026-12', 10_000);
+    r.createEntry({ date: '2026-12-05', amountCents: 7_000, categoryId: groceries, note: '' });
+    expect(await t.tickAt('2026-12-22T15:00:00Z')).toEqual([]); // 70 %
+
+    r.createEntry({ date: '2026-12-06', amountCents: 1_500, categoryId: groceries, note: '' });
+    const at85 = await t.tickAt('2026-12-22T15:05:00Z');
+    expect(at85).toHaveLength(1);
+    expect(at85[0]!.payload).toMatchObject({ title: 'Budget alert', body: "Groceries has reached 85% of this month's budget.", url: '/budgets?month=2026-12' });
+    expect(await t.tickAt('2026-12-22T15:10:00Z')).toEqual([]);
+
+    r.createEntry({ date: '2026-12-07', amountCents: 2_000, categoryId: groceries, note: '' });
+    const at105 = await t.tickAt('2026-12-22T15:15:00Z');
+    expect(at105.map((s) => s.payload.body)).toEqual(["Groceries is at 105% of this month's budget."]);
+    expect(await t.tickAt('2026-12-22T15:20:00Z')).toEqual([]);
+    expect(noMoney(t.sent)).toBe(true);
+
+    // straight past 100 %: one alert, and the 80 % one never follows
+    const rent = cat(r, 'Rent');
+    r.setBudget(rent, '2026-12', 100_000);
+    r.createEntry({ date: '2026-12-01', amountCents: 120_000, categoryId: rent, note: '' });
+    expect((await t.tickAt('2026-12-22T15:25:00Z')).map((s) => s.payload.body)).toEqual(["Rent is at 120% of this month's budget."]);
+    r.deleteEntry(r.listEntries('2026-12').find((e) => e.amountCents === 120_000)!.id);
+    r.createEntry({ date: '2026-12-01', amountCents: 90_000, categoryId: rent, note: '' });
+    expect(await t.tickAt('2026-12-22T15:30:00Z')).toEqual([]);
+
+    // a new month starts over
+    r.setBudget(groceries, '2027-01', 10_000);
+    r.createEntry({ date: '2027-01-02', amountCents: 9_000, categoryId: groceries, note: '' });
+    expect((await t.tickAt('2027-01-02T15:00:00Z')).map((s) => s.payload.body)).toEqual(["Groceries has reached 90% of this month's budget."]);
+  });
+
+  it('entrySaved checks straight away (still once) and only for that person', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    const other = t.mk('other');
+    t.subscribe(me, EP('me'));
+    t.subscribe(other, EP('other'));
+    t.setClock('2026-12-22T15:00:00Z');
+    for (const id of [me, other]) {
+      const r = createRepo(t.db, id);
+      r.setBudget(cat(r, 'Groceries'), '2026-12', 10_000);
+      r.createEntry({ date: '2026-12-05', amountCents: 9_000, categoryId: cat(r, 'Groceries'), note: '' });
+    }
+    t.notifier.entrySaved(me);
+    t.notifier.entrySaved(me);
+    await t.notifier.idle();
+    expect(t.sent.map((s) => s.endpoint)).toEqual([EP('me')]);
+  });
+
+  it('off when the person turned budget alerts off', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    r.setNotifySettings({ remindHour: null, budget: false, goals: true, recap: true, recurring: false });
+    r.setBudget(cat(r, 'Groceries'), '2026-12', 10_000);
+    r.createEntry({ date: '2026-12-05', amountCents: 9_000, categoryId: cat(r, 'Groceries'), note: '' });
+    t.notifier.entrySaved(me);
+    await t.notifier.idle();
+    expect(await t.tickAt('2026-12-22T15:00:00Z')).toEqual([]);
+  });
+});
+
+describe('notifier: recap, badges, repeating entries', () => {
+  it('recap ready once, on the 1st from 09:00 local, when last month has entries', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    r.setNotifySettings({ remindHour: null, budget: true, goals: false, recap: true, recurring: false });
+    r.createEntry({ date: '2026-12-05', amountCents: 500, categoryId: cat(r, 'Groceries'), note: '' });
+
+    expect(await t.tickAt('2027-01-01T13:55:00Z')).toEqual([]); // 08:55 New York
+    const at9 = await t.tickAt('2027-01-01T14:00:00Z');
+    expect(at9.map((s) => s.payload)).toEqual([
+      { title: 'Monthly recap', body: 'Your December recap is ready.', url: '/recap?month=2026-12', tag: 'recap' },
+    ]);
+    expect(await t.tickAt('2027-01-01T14:05:00Z')).toEqual([]);
+    expect(await t.tickAt('2027-01-02T14:00:00Z')).toEqual([]);
+    // January had nothing: no recap on Feb 1st
+    expect(await t.tickAt('2027-02-01T14:00:00Z')).toEqual([]);
+  });
+
+  it('goal milestones and streak badges once; shared-goal milestones reach every member', async () => {
+    const t = setup();
+    const ann = t.mk('ann');
+    const ben = t.mk('ben');
+    t.subscribe(ann, EP('ann'));
+    t.subscribe(ben, EP('ben'));
+    for (const id of [ann, ben]) {
+      createRepo(t.db, id).setNotifySettings({ remindHour: null, budget: false, goals: true, recap: false, recurring: false });
+    }
+    const a = createRepo(t.db, ann);
+    const b = createRepo(t.db, ben);
+    t.setClock('2026-12-22T15:00:00Z');
+    const aSav = a.createAccount({ name: 'Ann HYSA', kind: 'savings', openingCents: 0 }, '2026-12-01');
+    const bSav = b.createAccount({ name: 'Ben HYSA', kind: 'savings', openingCents: 0 }, '2026-12-01');
+    if (!aSav.ok || !bSav.ok) throw new Error('account');
+    const g = a.createGoal({ kind: 'save', accountId: aSav.id, name: 'Trip', targetCents: 100_000 }, '2026-12-22');
+    if (!g.ok) throw new Error('goal');
+    const hh = createHouseholdRepo(t.db);
+    const shared = hh.create(ann, { name: 'Roof', targetCents: 400_000, byMonth: null }, aSav.id);
+    if (!shared.ok) throw new Error('shared');
+    expect(hh.join(ben, shared.id, bSav.id)).toBe('ok');
+
+    a.recordDeposit({ accountId: aSav.id, amountCents: 60_000, date: '2026-12-22' }, '2026-12-22');
+    const first = await t.tickAt('2026-12-22T15:00:00Z');
+    const by = (ep: string) => first.filter((s) => s.endpoint === ep).map((s) => s.payload.title).sort();
+    // 25 % and 50 % at once: one push for the highest step, the lower one claimed with it
+    expect(by(EP('ann'))).toEqual(['Goal milestone · Trip · 50%']);
+    expect(first.find((s) => s.endpoint === EP('ann'))!.payload.tag).toBe(`badge-goal-${g.id}`);
+    expect(await t.tickAt('2026-12-22T15:05:00Z')).toEqual([]);
+
+    // 15 % of the shared goal → nothing yet; 25 %+ → both members
+    b.recordDeposit({ accountId: bSav.id, amountCents: 50_000, date: '2026-12-22' }, '2026-12-22');
+    const shared25 = await t.tickAt('2026-12-22T15:10:00Z');
+    expect(shared25.map((s) => [s.endpoint, s.payload.title]).sort()).toEqual([
+      [EP('ann'), 'Goal milestone · Roof · 25%'],
+      [EP('ben'), 'Goal milestone · Roof · 25%'],
+    ]);
+    expect(shared25.every((s) => s.payload.url === '/savings')).toBe(true);
+    expect(await t.tickAt('2026-12-22T15:15:00Z')).toEqual([]);
+    expect(noMoney(t.sent)).toBe(true);
+    expect(JSON.stringify(t.sent.filter((s) => s.endpoint === EP('ben')))).not.toContain('Ann HYSA');
+
+    // a 7-day streak badge
+    for (let d = 1; d <= 7; d++) b.checkIn(`2026-12-${String(15 + d).padStart(2, '0')}`);
+    const streak = await t.tickAt('2026-12-22T15:20:00Z');
+    expect(streak.map((s) => [s.endpoint, s.payload.title, s.payload.url])).toEqual([[EP('ben'), 'New badge · 7-day streak', '/progress']]);
+    expect(await t.tickAt('2026-12-22T15:25:00Z')).toEqual([]);
+  });
+
+  it('posts repeating entries for everyone each tick (devices or not); the digest is opt-in and once a day', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    const nodevice = t.mk('nodevice');
+    t.subscribe(me, EP('me'));
+    for (const id of [me, nodevice]) {
+      const r = createRepo(t.db, id);
+      r.setNotifySettings({ remindHour: null, budget: false, goals: false, recap: false, recurring: false });
+      const res = r.createRecurring({ kind: 'expense', amountCents: 120_000, categoryId: cat(r, 'Rent'), note: 'Rent', cadence: 'monthly', day: 23, nextDate: '2026-12-23' });
+      if (!res.ok) throw new Error('rule');
+    }
+    expect(await t.tickAt('2026-12-23T06:00:00Z')).toEqual([]); // 01:00 New York; digest is off
+    for (const id of [me, nodevice]) expect(createRepo(t.db, id).listEntries('2026-12')).toHaveLength(1);
+
+    createRepo(t.db, me).setNotifySettings({ remindHour: null, budget: false, goals: false, recap: false, recurring: true });
+    expect(await t.tickAt('2026-12-23T06:05:00Z')).toEqual([]); // 01:05: never overnight
+    expect(await t.tickAt('2026-12-23T12:55:00Z')).toEqual([]); // 07:55
+    const digest = await t.tickAt('2026-12-23T13:00:00Z'); // 08:00 New York
+    expect(digest.map((s) => s.payload)).toEqual([
+      { title: 'Repeating entry added', body: 'Rent $1,200.00', url: '/entries', tag: 'recurring' },
+    ]);
+    expect(await t.tickAt('2026-12-23T13:05:00Z')).toEqual([]);
+    expect(createRepo(t.db, me).listEntries('2026-12')).toHaveLength(1); // idempotent
+  });
+
+  it('milestones and budget alerts found overnight wait until the morning', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    r.setNotifySettings({ remindHour: null, budget: true, goals: true, recap: false, recurring: false });
+    const sav = r.createAccount({ name: 'HYSA', kind: 'savings', openingCents: 30_000 }, '2026-12-01');
+    if (!sav.ok) throw new Error('account');
+    expect(r.createGoal({ kind: 'save', accountId: sav.id, name: 'Trip', targetCents: 100_000 }, '2026-12-23').ok).toBe(true);
+    const groceries = cat(r, 'Groceries');
+    r.setBudget(groceries, '2026-12', 10_000);
+    r.createEntry({ date: '2026-12-22', amountCents: 9_000, categoryId: groceries, note: '' });
+    expect(await t.tickAt('2026-12-23T05:02:00Z')).toEqual([]); // 00:02 New York
+    expect(await t.tickAt('2026-12-23T11:00:00Z')).toEqual([]); // 06:00
+    const morning = await t.tickAt('2026-12-23T13:00:00Z'); // 08:00
+    expect(morning.map((s) => s.payload.title).sort()).toEqual(['Budget alert', 'Goal milestone · Trip · 25%']);
+  });
+
+  it('a goal set at or past several steps: one push, for the highest', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    r.setNotifySettings({ remindHour: null, budget: false, goals: true, recap: false, recurring: false });
+    const sav = r.createAccount({ name: 'HYSA', kind: 'savings', openingCents: 50_000 }, '2026-12-01');
+    if (!sav.ok) throw new Error('account');
+    const g = r.createGoal({ kind: 'save', accountId: sav.id, name: 'Trip', targetCents: 50_000 }, '2026-12-22');
+    if (!g.ok) throw new Error('goal');
+    const sent = await t.tickAt('2026-12-22T15:00:00Z');
+    expect(sent.map((s) => [s.payload.title, s.payload.tag])).toEqual([['Goal milestone · Trip · reached', `badge-goal-${g.id}`]]);
+    const keys = t.db.prepare("SELECT key FROM notify_log WHERE key GLOB 'badge:*' ORDER BY key").pluck().all();
+    expect(keys).toEqual([25, 50, 75, 100].map((n) => `badge:goal-${g.id}-${n}`).sort());
+    expect(await t.tickAt('2026-12-22T15:05:00Z')).toEqual([]);
+    // on Home they're celebrated in step order
+    expect(r.takeMilestones()).toEqual([25, 50, 75, 100].map((n) => `goal-${g.id}-${n}`));
+  });
+
+  it('a new goal that gets a deleted goal\'s id earns (and pushes) its own milestones', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    r.setNotifySettings({ remindHour: null, budget: false, goals: true, recap: false, recurring: false });
+    const a = r.createAccount({ name: 'Trip fund', kind: 'savings', openingCents: 50_000 }, '2026-12-01');
+    if (!a.ok) throw new Error('account');
+    const trip = r.createGoal({ kind: 'save', accountId: a.id, name: 'Trip', targetCents: 50_000 }, '2026-12-22');
+    if (!trip.ok) throw new Error('goal');
+    expect(await t.tickAt('2026-12-22T15:00:00Z')).toHaveLength(1);
+    r.takeMilestones();
+    expect(r.deleteGoal(trip.id)).toBe(true);
+    expect(r.listBadges().filter((b) => b.code.startsWith('goal-'))).toEqual([]);
+
+    const b = r.createAccount({ name: 'Car fund', kind: 'savings', openingCents: 20_000 }, '2026-12-01');
+    if (!b.ok) throw new Error('account');
+    const car = r.createGoal({ kind: 'save', accountId: b.id, name: 'Car', targetCents: 20_000 }, '2026-12-22');
+    if (!car.ok) throw new Error('goal');
+    expect(car.id).toBe(trip.id); // SQLite reuses the id
+    const sent = await t.tickAt('2026-12-22T15:05:00Z');
+    expect(sent.map((s) => s.payload.title)).toEqual(['Goal milestone · Car · reached']);
+    expect(r.takeMilestones()).toEqual([25, 50, 75, 100].map((n) => `goal-${car.id}-${n}`));
+
+    // deleting the account takes its goals' badges along too
+    expect(r.deleteAccount(b.id)).toBe('ok');
+    expect(r.listBadges().filter((x) => x.code.startsWith('goal-'))).toEqual([]);
+    expect(t.db.prepare("SELECT COUNT(*) FROM notify_log WHERE key GLOB 'badge:goal-*'").pluck().get()).toBe(0);
+  });
+});
+
+describe('notifier: delivery', () => {
+  it("'gone' removes the subscription; errors are counted and kept", async () => {
+    const t = setup({ answer: (ep) => (ep === EP('old') ? 'gone' : ep === EP('flaky') ? 'error' : 'ok') });
+    const me = t.mk('me');
+    for (const n of ['old', 'flaky', 'good']) t.subscribe(me, EP(n));
+    const r = await t.notifier.sendTest(me);
+    expect(r).toEqual({ sent: 1, failed: 1 });
+    const rows = t.db.prepare('SELECT endpoint, fails, last_ok_at IS NOT NULL AS ok FROM push_subscriptions ORDER BY id').all();
+    expect(rows).toEqual([
+      { endpoint: EP('flaky'), fails: 1, ok: 0 },
+      { endpoint: EP('good'), fails: 0, ok: 1 },
+    ]);
+    expect(t.logs.some((l) => l.includes('is gone, removed'))).toBe(true);
+  });
+
+  it('a push that reached no device is tried again next tick, then not again', async () => {
+    let answer: PushResult = 'error';
+    const t = setup({ answer: () => answer });
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    expect(await t.tickAt('2026-12-23T01:00:00Z')).toHaveLength(1); // the reminder, failed
+    answer = 'ok';
+    const again = await t.tickAt('2026-12-23T01:05:00Z');
+    expect(again.map((s) => s.payload.title)).toEqual(['Daily check-in']);
+    expect(await t.tickAt('2026-12-23T01:10:00Z')).toEqual([]);
+  });
+
+  it('one device failing while another takes it: no retry', async () => {
+    const t = setup({ answer: (ep) => (ep === EP('bad') ? 'error' : 'ok') });
+    const me = t.mk('me');
+    t.subscribe(me, EP('bad'));
+    t.subscribe(me, EP('good'));
+    expect(await t.tickAt('2026-12-23T01:00:00Z')).toHaveLength(2);
+    expect(await t.tickAt('2026-12-23T01:05:00Z')).toEqual([]);
+  });
+
+  it('a device that keeps failing (not 404/410) is dropped after 10 fails and a week without a delivery', async () => {
+    const t = setup({ answer: () => 'error' });
+    const me = t.mk('me');
+    t.subscribe(me, EP('stale'));
+    t.subscribe(me, EP('recent'));
+    t.db.prepare("UPDATE push_subscriptions SET created_at = '2026-12-01 00:00:00' WHERE endpoint = ?").run(EP('stale'));
+    for (let i = 0; i < 9; i++) await t.notifier.sendTest(me);
+    expect(t.db.prepare('SELECT COUNT(*) FROM push_subscriptions').pluck().get()).toBe(2);
+    await t.notifier.sendTest(me);
+    // 'recent' subscribed today: kept (it may be a short outage)
+    expect(t.db.prepare('SELECT endpoint, fails FROM push_subscriptions').all()).toEqual([{ endpoint: EP('recent'), fails: 10 }]);
+    expect(t.logs.some((l) => l.includes('kept failing, removed'))).toBe(true);
+  });
+
+  it('a send that throws for one person does not stop the others', async () => {
+    const t = setup({
+      answer: (ep) => {
+        if (ep === EP('a')) throw new Error('boom');
+        return 'ok';
+      },
+    });
+    const a = t.mk('aa');
+    const b = t.mk('bb');
+    t.subscribe(a, EP('a'));
+    t.subscribe(b, EP('b'));
+    const sent = await t.tickAt('2026-12-23T01:00:00Z');
+    expect(sent.map((s) => s.endpoint).sort()).toEqual([EP('a'), EP('b')]);
+    expect(t.logs.some((l) => l.includes('send threw for user'))).toBe(true);
+  });
+
+  it('a person whose data fails does not stop the others', async () => {
+    const t = setup();
+    const a = t.mk('aa');
+    const b = t.mk('bb');
+    t.subscribe(a, EP('a'));
+    t.subscribe(b, EP('b'));
+    // a broken time zone for a (as if the zone database changed)
+    t.db.prepare('UPDATE users SET time_zone = ? WHERE id = ?').run('Not/AZone', a);
+    const sent = await t.tickAt('2026-12-23T01:00:00Z');
+    expect(sent.map((s) => s.endpoint)).toEqual([EP('b')]);
+    expect(t.logs.some((l) => l.includes(`failed for user ${a}`))).toBe(true);
+  });
+
+  it('prunes dedupe rows older than 120 days', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    const n = createNotifyRepo(t.db);
+    n.claim(me, 'old', '2026-08-01 00:00:00');
+    n.claim(me, 'recent', '2026-12-01 00:00:00');
+    await t.tickAt('2026-12-22T12:00:00Z');
+    const keys = t.db.prepare('SELECT key FROM notify_log WHERE user_id = ? ORDER BY key').pluck().all(me);
+    expect(keys).toEqual(['recent']);
+  });
+
+  it('VAPID keys are made once and kept; the origin is recorded once and must be https', () => {
+    const t = setup();
+    const key = t.notifier.publicKey();
+    expect(b64url.decode(key)).toHaveLength(65);
+    const again = createNotifier({ db: t.db, config: CONFIG });
+    expect(again.publicKey()).toBe(key);
+    const n = createNotifyRepo(t.db);
+    expect(n.serverValue('vapid_subject')).toBe('https://home.example.ts.net:10000');
+    t.notifier.recordOrigin('https://other.example');
+    expect(n.serverValue('vapid_subject')).toBe('https://home.example.ts.net:10000');
+
+    const db = openDb(':memory:');
+    const fresh = createNotifier({ db, config: CONFIG });
+    for (const bad of ['http://x.example', 'https://x.example/path', 'javascript:alert(1)', 'https://a b']) fresh.recordOrigin(bad);
+    expect(createNotifyRepo(db).serverValue('vapid_subject')).toBeUndefined();
+  });
+
+  it('start ticks now and on the timer; stop stops it', async () => {
+    const t = setup();
+    const timers: Array<() => void> = [];
+    let cleared = 0;
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const sent: string[] = [];
+    const n = createNotifier({
+      db: t.db,
+      config: CONFIG,
+      now: () => new Date('2026-12-23T01:00:00Z'),
+      send: async (s) => { sent.push(s.endpoint); return 'ok'; },
+      setTimer: (fn) => { timers.push(fn); return timers.length; },
+      clearTimer: () => { cleared++; },
+    });
+    n.start();
+    await n.idle();
+    expect(sent).toEqual([EP('me')]);
+    expect(timers).toHaveLength(1);
+    timers[0]!();
+    await n.idle();
+    await new Promise((r) => setImmediate(r));
+    expect(timers).toHaveLength(2); // re-armed after the tick
+    await n.stop();
+    expect(cleared).toBe(1);
+  });
+});
+
+describe('hourIn', () => {
+  it('gives the local hour, across DST', () => {
+    expect(hourIn('America/New_York', new Date('2026-12-23T01:00:00Z'))).toBe(20);
+    expect(hourIn('America/New_York', new Date('2026-07-01T00:00:00Z'))).toBe(20);
+    expect(hourIn('Europe/Paris', new Date('2026-12-22T23:30:00Z'))).toBe(0);
+    expect(hourIn('UTC', new Date('2026-12-22T00:00:00Z'))).toBe(0);
+  });
+});

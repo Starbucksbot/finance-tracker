@@ -26,7 +26,7 @@
   <ul class="rows">
     <% history.forEach(function (e) { %>
       <li class="row hist">
-        <span class="row-text"><strong><%= e.label %></strong><small><%= e.when %><%= e.future ? ' · scheduled' : '' %><%= e.note ? ' · ' + e.note : '' %></small></span>
+        <span class="row-text"><strong><%= e.label %><% if (e.recurringId) { %><%- include('repeat-icon') %><% } %></strong><small><%= e.when %><%= e.future ? ' · scheduled' : '' %><%= e.note ? ' · ' + e.note : '' %></small></span>
         <span class="amt <%= e.sign > 0 ? 'inc' : '' %>"><%= e.sign > 0 ? '+' : '−' %><%= money(Math.abs(e.amountCents)) %></span>
       </li>
     <% }); %>

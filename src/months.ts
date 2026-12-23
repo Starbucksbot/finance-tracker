@@ -83,6 +83,14 @@ export function todayIn(tz: string, now: Date = new Date()): string {
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
+/** The hour of the day (0–23) in `tz`. */
+export function hourIn(tz: string, now: Date = new Date()): number {
+  const h = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hourCycle: 'h23' })
+    .formatToParts(now)
+    .find((p) => p.type === 'hour')?.value;
+  return Number(h) % 24;
+}
+
 export const currentMonth = (tz: string, now: Date = new Date()): Month =>
   todayIn(tz, now).slice(0, 7);
 

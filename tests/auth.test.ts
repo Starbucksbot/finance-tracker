@@ -175,7 +175,7 @@ describe('CSRF', () => {
     const { res } = await attempt(app, PASSWORD);
     const cookie = (cookieOf(res) ?? '').split(';')[0] as string;
     const html = (await request(app).get('/').set('Cookie', cookie)).text;
-    expect(html).toMatch(/<body hx-headers='\{"X-CSRF-Token":"[0-9a-f]{64}"\}'>/);
+    expect(html).toMatch(/<body hx-headers='\{"X-CSRF-Token":"[0-9a-f]{64}"\}' data-push-sync>/);
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/);
   });
 });

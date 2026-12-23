@@ -129,17 +129,26 @@ describe('entries: list, edit, delete', () => {
     expect((await post(`/entries/${id}`, good({ note: 'still fine' }))).status).toBe(303);
   });
 
-  it('asks before deleting, then deletes', async () => {
+  it('without JavaScript asks before deleting; with htmx deletes at once and offers Undo', async () => {
     const { post, get, repo, good } = await setup();
     await post('/entries', good());
     const id = repo.listEntries('2026-03')[0]!.id;
-    const ask = await get(`/entries/${id}/delete?month=2026-03`, true);
+    const ask = await get(`/entries/${id}/delete?month=2026-03`);
     expect(ask.text).toContain('Delete this entry?');
     expect(ask.text).toContain("can't be undone");
     expect(repo.getEntry(id)).toBeDefined(); // GET never deletes
+    // The edit sheet's Delete posts straight away (htmx); the link is the no-JS confirm page.
+    const form = (await get(`/entries/${id}/edit?month=2026-03`, true)).text;
+    expect(form).toContain(`href="/entries/${id}/delete?month=2026-03"`);
+    expect(form).toContain(`hx-post="/entries/${id}/delete"`);
     const res = await post(`/entries/${id}/delete`, { month: '2026-03' }, true);
     expect(res.headers['hx-trigger']).toBe('closeSheet');
+    expect(res.text).toContain('Deleted');
+    expect(res.text).toContain('name="token"');
     expect(repo.getEntry(id)).toBeUndefined();
+    const plain = await post(`/entries/${(await post('/entries', good()), repo.listEntries('2026-03')[0]!.id)}/delete`, { month: '2026-03' });
+    expect(plain.status).toBe(303);
+    expect(plain.headers['location']).toBe('/entries?month=2026-03');
   });
 
   it('unknown entry → 404', async () => {

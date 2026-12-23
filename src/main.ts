@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { startBackups } from './backup.js';
 import { loadConfig, type Config } from './config.js';
 import { openDb, type Db } from './db/index.js';
+import { createNotifier } from './notifier.js';
 
 /** How long a stop may take before we exit anyway (Docker sends SIGKILL after 10 s). */
 const SHUTDOWN_TIMEOUT_MS = 8000;
@@ -46,7 +47,10 @@ const backups = startBackups({
   hourUtc: config.BACKUP_HOUR_UTC,
   log: (m) => console.log(m),
 });
-const app = createApp({ config, db });
+// Push notifications: every 5 minutes (repeating entries, badges, reminders, alerts).
+const notifier = createNotifier({ db, config, log: (m) => console.log(m) });
+notifier.start();
+const app = createApp({ config, db, notifier });
 const server = app.listen(config.PORT, () => {
   console.log(`finance-tracker listening on :${config.PORT} (${config.NODE_ENV})`);
 });
@@ -65,7 +69,7 @@ function shutdown(signal: string): void {
   }, SHUTDOWN_TIMEOUT_MS).unref();
   server.close(() => {
     // Let a backup in progress finish before the database closes.
-    void backups.stop().finally(() => {
+    void Promise.allSettled([backups.stop(), notifier.stop()]).finally(() => {
       db.close();
       process.exit(0);
     });

@@ -1,12 +1,14 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { Config } from '../config.js';
-import type { AuthRepo } from '../db/repo.js';
+import type { AuthRepo, NotifySettings, Repo } from '../db/repo.js';
 import { CURRENCIES, CURRENCY_NAMES, type Currency } from '../money.js';
 import { isTimeZone, TIME_ZONES, timeZoneLabel } from '../months.js';
 
 interface Deps {
   authRepo: AuthRepo;
+  /** The signed-in person's own data (their notification choices). */
+  repo: Repo;
   config: Config;
   log: (msg: string) => void;
 }
@@ -38,8 +40,28 @@ const schema = z.object({
   timeZone: z.string().refine(isTimeZone),
 });
 
-/** GET/POST /settings: the signed-in person's own currency and time zone. */
-export function settingsRouter({ authRepo, config, log }: Deps): Router {
+const checkbox = z.literal('1').optional();
+const notifySchema = z.object({
+  remind: checkbox,
+  remindHour: z.string().regex(/^\d{1,2}$/).transform(Number).refine((h) => h >= 0 && h <= 23),
+  budget: checkbox,
+  goals: checkbox,
+  recap: checkbox,
+  recurring: checkbox,
+});
+
+/** "8 PM" for the reminder hour picker. */
+const hourLabel = (h: number): string => `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'AM' : 'PM'}`;
+const HOURS: Option[] = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: hourLabel(h) }));
+/** Picked when the reminder is off (so turning it on has a sensible hour). */
+const DEFAULT_REMIND_HOUR = 20;
+
+/**
+ * GET/POST /settings: the signed-in person's own currency and time zone.
+ * POST /settings/notifications: which push notifications they want (the devices themselves are
+ * turned on from the page's script, see routes/push.ts).
+ */
+export function settingsRouter({ authRepo, repo, config, log }: Deps): Router {
   const router = Router();
 
   const render = (
@@ -47,8 +69,9 @@ export function settingsRouter({ authRepo, config, log }: Deps): Router {
     res: Response,
     status: number,
     values: { currency: string; timeZone: string },
-    opts: { saved?: boolean; error?: string } = {},
+    opts: { saved?: boolean; error?: string; notifySaved?: boolean; notifyError?: string } = {},
   ): void => {
+    const notify: NotifySettings = repo.notifySettings();
     const { common, all } = zones();
     // A server default outside the lists (say TZ=US/Eastern) still shows as selected.
     const extraZone = [...common, ...all].some((o) => o.value === values.timeZone)
@@ -68,6 +91,11 @@ export function settingsRouter({ authRepo, config, log }: Deps): Router {
       values,
       saved: opts.saved ?? false,
       error: opts.error,
+      notify,
+      hours: HOURS,
+      remindHour: notify.remindHour ?? DEFAULT_REMIND_HOUR,
+      notifySaved: opts.notifySaved ?? false,
+      notifyError: opts.notifyError,
       csrf: req.session.csrf ?? '',
     });
   };
@@ -78,7 +106,7 @@ export function settingsRouter({ authRepo, config, log }: Deps): Router {
   };
 
   router.get('/settings', (req, res) => {
-    render(req, res, 200, current(res), { saved: req.query['saved'] === '1' });
+    render(req, res, 200, current(res), { saved: req.query['saved'] === '1', notifySaved: req.query['saved'] === 'notify' });
   });
 
   router.post('/settings', (req, res) => {
@@ -97,6 +125,25 @@ export function settingsRouter({ authRepo, config, log }: Deps): Router {
     authRepo.setPreferences(user.id, parsed.data);
     log(`settings changed user=${user.username} currency=${parsed.data.currency} tz=${parsed.data.timeZone}`);
     res.redirect(303, '/settings?saved=1');
+  });
+
+  router.post('/settings/notifications', (req, res) => {
+    const user = current(res);
+    const parsed = notifySchema.safeParse(req.body);
+    if (!parsed.success) {
+      render(req, res, 400, user, { notifyError: "That didn't look right. Pick an hour from the list." });
+      return;
+    }
+    const d = parsed.data;
+    repo.setNotifySettings({
+      remindHour: d.remind === '1' ? d.remindHour : null,
+      budget: d.budget === '1',
+      goals: d.goals === '1',
+      recap: d.recap === '1',
+      recurring: d.recurring === '1',
+    });
+    log(`notification settings changed user=${user.username}`);
+    res.redirect(303, '/settings?saved=notify#notifications');
   });
 
   return router;

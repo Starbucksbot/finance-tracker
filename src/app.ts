@@ -5,7 +5,7 @@ import { currencySymbol, formatCents } from './money.js';
 import { csrfProtection, requireLogin, requireOwnPassword, sessionMiddleware } from './auth.js';
 import type { Config } from './config.js';
 import type { Db } from './db/index.js';
-import { createAuthRepo, createRepo } from './db/repo.js';
+import { createAuthRepo, createHouseholdRepo, createRepo } from './db/repo.js';
 import { loginRouter } from './routes/login.js';
 import { overviewRouter } from './routes/overview.js';
 import { entriesRouter } from './routes/entries.js';
@@ -16,7 +16,13 @@ import { moreRouter } from './routes/more.js';
 import { passwordRouter } from './routes/password.js';
 import { settingsRouter } from './routes/settings.js';
 import { savingsRouter } from './routes/savings.js';
-import { makeRouteCtx, type Prefs } from './routes/ctx.js';
+import { sharedGoalsRouter } from './routes/shared.js';
+import { recurringRouter } from './routes/recurring.js';
+import { progressRouter } from './routes/progress.js';
+import { runRecurring } from './recurring.js';
+import { createNotifier, type Notifier } from './notifier.js';
+import { pushRouter } from './routes/push.js';
+import { makeRouteCtx, safeBack, type Prefs } from './routes/ctx.js';
 
 export interface AppDeps {
   config: Config;
@@ -25,6 +31,11 @@ export interface AppDeps {
   /** Pause after a failed login. Default 300 ms; tests pass 0. */
   failDelayMs?: number;
   now?: () => number;
+  /**
+   * Push notifications (main.ts passes the running scheduler). Default: one that is never
+   * started, so routes still work (key, subscribe, test).
+   */
+  notifier?: Notifier;
 }
 
 const CSP = [
@@ -60,6 +71,10 @@ export function createApp(
     return store;
   };
   const repo = createRepo(db, () => current().id);
+  // Shared goals span people: a separate repo whose methods take the viewer's id explicitly and
+  // return only totals, names and the viewer's own account.
+  const household = createHouseholdRepo(db);
+  const notifier = deps.notifier ?? createNotifier({ db, config, log });
 
   const app = express();
   app.disable('x-powered-by');
@@ -85,6 +100,16 @@ export function createApp(
       res.set('Strict-Transport-Security', 'max-age=31536000');
     }
     next();
+  });
+
+  // The service worker must never be served stale from the HTTP cache (Chrome checks it for
+  // updates; no-cache makes it revalidate every time).
+  app.get('/sw.js', (_req, res, next) => {
+    res.set({ 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' });
+    res.type('text/javascript');
+    res.sendFile(join(rootDir, 'public/sw.js'), { cacheControl: false }, (err) => {
+      if (err) next(err);
+    });
   });
 
   app.use(express.static(join(rootDir, 'public'), { index: false, maxAge: 0 }));
@@ -120,23 +145,47 @@ export function createApp(
   app.use(requireLogin(authRepo));
   app.use(requireOwnPassword);
   app.use(passwordRouter({ authRepo, log, failDelayMs: deps.failDelayMs ?? 300 }));
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.locals['signedIn'] = true;
     const user = res.locals['user'] as { id: number; currency: string | null; timeZone: string | null };
     const prefs: Prefs = { currency: user.currency ?? config.CURRENCY, timeZone: user.timeZone ?? config.TZ };
     res.locals['money'] = (cents: number): string => formatCents(cents, prefs.currency);
     res.locals['symbol'] = currencySymbol(prefs.currency);
+    // This page's own address: where the Add sheet comes back to, and what a page reloads
+    // when an entry changes under it.
+    res.locals['here'] = safeBack(req.originalUrl) ?? '/';
     signedIn.run({ id: user.id, ...prefs }, next);
   });
   const ctx = makeRouteCtx(config, repo, deps.now ?? Date.now, current);
+  // Repeating entries that came due are posted before any page reads the data (one indexed
+  // query when nothing is due). Never throws; skipped ones are logged.
+  app.use((_req, _res, next) => {
+    runRecurring(repo, ctx.today(), log, `user ${current().id}`);
+    next();
+  });
+  // A saved, edited or restored entry can push a budget past 80 % / 100 %: check that person's
+  // alerts right away instead of waiting for the next tick (still sent at most once).
+  app.use((req, res, next) => {
+    if (req.method === 'POST' && /^\/entries(\/|$)/.test(req.path)) {
+      const id = current().id;
+      res.on('finish', () => {
+        if (res.statusCode < 400) notifier.entrySaved(id);
+      });
+    }
+    next();
+  });
+  app.use(pushRouter(ctx, notifier, log));
   app.use(overviewRouter(ctx));
   app.use(entriesRouter(ctx));
   app.use(budgetsRouter(ctx));
-  app.use(savingsRouter(ctx));
+  app.use(sharedGoalsRouter(ctx, household));
+  app.use(savingsRouter(ctx, household));
+  app.use(recurringRouter(ctx));
+  app.use(progressRouter(ctx));
   app.use(exportRouter(ctx));
   app.use(categoriesRouter(ctx));
   app.use(moreRouter());
-  app.use(settingsRouter({ authRepo, config, log }));
+  app.use(settingsRouter({ authRepo, repo, config, log }));
 
   app.use((_req, res) => {
     res.status(404).render('error', {

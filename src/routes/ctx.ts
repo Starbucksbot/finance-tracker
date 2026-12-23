@@ -24,6 +24,8 @@ export interface RouteCtx {
   money(cents: number): string;
   /** `v` if it's a real 'YYYY-MM', else this month (a bad ?month= never errors). */
   monthOr(v: unknown): Month;
+  /** The signed-in person's id (throws outside a signed-in request). */
+  userId(): number;
 }
 
 export function makeRouteCtx(
@@ -31,7 +33,7 @@ export function makeRouteCtx(
   repo: Repo,
   now: () => number,
   /** The current request's person; the server defaults when not given (tests). */
-  prefs: () => Prefs = () => ({ currency: config.CURRENCY, timeZone: config.TZ }),
+  prefs: () => Prefs & { id?: number } = () => ({ currency: config.CURRENCY, timeZone: config.TZ }),
 ): RouteCtx {
   const today = (): string => todayIn(prefs().timeZone, new Date(now()));
   const thisMonth = (): Month => today().slice(0, 7);
@@ -43,7 +45,26 @@ export function makeRouteCtx(
     thisMonth,
     money: (cents) => formatCents(cents, prefs().currency),
     monthOr: (v) => (typeof v === 'string' && isMonth(v) ? v : thisMonth()),
+    userId: () => {
+      const id = prefs().id;
+      if (id === undefined) throw new Error('no one is signed in');
+      return id;
+    },
   };
+}
+
+/**
+ * A path on this site to go back to after a form, or null. Only a plain local path is accepted
+ * ("/budgets?month=2026-03"): not an absolute URL, not "//host" (protocol-relative), no
+ * backslashes (browsers read "/\\host" as "//host"), no control characters or spaces. Never an
+ * open redirect.
+ */
+export function safeBack(v: unknown): string | null {
+  if (typeof v !== 'string' || v.length === 0 || v.length > 200) return null;
+  if (!/^\/(?![/\\])[A-Za-z0-9\-._~/?=&%+]*$/.test(v)) return null;
+  // Percent-decoding must not smuggle in a slash or backslash right after the first one.
+  if (/^\/%(2f|5c)/i.test(v)) return null;
+  return v;
 }
 
 export const isHtmx = (req: Request): boolean => req.get('HX-Request') === 'true';

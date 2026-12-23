@@ -71,6 +71,9 @@ export function loginRouter({ authRepo, log, failDelayMs }: Deps): Router {
   );
 
   router.post('/logout', (req, res, next) => {
+    // This phone stops getting the person's notifications (app.js also unsubscribes the browser).
+    const { userId, pushEndpoint } = req.session;
+    if (userId !== undefined && pushEndpoint) authRepo.removePushSubscription(userId, pushEndpoint);
     req.session.destroy((err) => {
       if (err) return next(err);
       res.clearCookie('fin.sid');

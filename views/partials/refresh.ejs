@@ -1,0 +1,3 @@
+<%# Reloads the page's view (id given as `view`) when an entry is saved, deleted or restored from
+    the sheet or the toast (HX-Trigger: entriesChanged), so the numbers under it are never stale. %>
+<div hidden hx-get="<%= locals.here || '/' %>" hx-trigger="entriesChanged from:body" hx-target="#<%= view %>" hx-select="#<%= view %>" hx-swap="outerHTML"></div>

@@ -21,4 +21,4 @@
 <% } %>
   <script src="/app.js" defer></script>
 </head>
-<body<% if (locals.csrf) { %> hx-headers='{"X-CSRF-Token":"<%= csrf %>"}'<% } %>>
+<body<% if (locals.csrf) { %> hx-headers='{"X-CSRF-Token":"<%= csrf %>"}'<% } %><% if (locals.user && locals.csrf) { %> data-push-sync<% } %>>

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { monthLabel, monthShort, nextMonth, prevMonth } from '../months.js';
 import type { RouteCtx } from './ctx.js';
+import { homeHabits } from './progress.js';
 
 export function overviewRouter(ctx: RouteCtx): Router {
   const { repo } = ctx;
@@ -32,6 +33,7 @@ export function overviewRouter(ctx: RouteCtx): Router {
       })),
       // <progress> needs max > 0 even when nothing was spent all year.
       seriesMax: Math.max(1, ...series.map((p) => p.cents)),
+      ...homeHabits(ctx),
     });
   });
 
