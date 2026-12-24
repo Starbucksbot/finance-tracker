@@ -1,9 +1,11 @@
 import { Router, type Response } from 'express';
 import { z } from 'zod';
-import { budgetStatus, type BudgetRow, type BudgetStatus } from '../db/repo.js';
+import { budgetStatus, type BillToCome, type BudgetRow, type BudgetStatus } from '../db/repo.js';
 import { centsToInput, parseAmount } from '../money.js';
-import { isMonth, monthLabel, nextMonth, prevMonth, type Month } from '../months.js';
+import { isMonth, lastDayOf, monthLabel, monthStart, nextMonth, prevMonth, type Month } from '../months.js';
 import { isHtmx, notFound, renderError, type RouteCtx } from './ctx.js';
+import { ordinal } from '../recurring.js';
+import { categorySearchHref } from './search.js';
 import { body as formBody } from './form.js';
 
 const LIMIT_ERROR = 'Enter an amount like 400 (up to 100,000).';
@@ -34,6 +36,15 @@ export interface RowVM extends BudgetRow {
   fromHint: string;
   /** "December 2026": the month a saved limit applies from. */
   monthTitle: string;
+  /** The search for this category's entries in the month (tapping the name). */
+  href: string;
+  /**
+   * This month only, a limit with repeating bills still to come: "$150.00 of it is still to come:
+   * Phone on the 28th" (or "… in 3 bills"), else ''.
+   */
+  toComeLine: string;
+  /** With `toComeLine`: "Everyday money left: $50.00" (left less those bills), else ''. */
+  everydayLine: string;
 }
 
 export function budgetsRouter(ctx: RouteCtx): Router {
@@ -42,7 +53,11 @@ export function budgetsRouter(ctx: RouteCtx): Router {
   const money = ctx.money;
   const monthFrom = ctx.monthOr;
 
-  function present(r: BudgetRow, month: Month): RowVM {
+  /** The repeating bills still to come, per category: this month only (none for other months). */
+  const billsFor = (month: Month): Map<number, BillToCome[]> =>
+    month === ctx.thisMonth() ? repo.billsToCome(month) : new Map();
+
+  function present(r: BudgetRow, month: Month, toCome: BillToCome[] = []): RowVM {
     const pct = r.ratio === null ? 0 : Math.min(100, Math.round(r.ratio * 100));
     const left = (r.availableCents ?? 0) - r.spentCents;
     let label: string;
@@ -58,11 +73,25 @@ export function budgetsRouter(ctx: RouteCtx): Router {
       usedPct: r.ratio === null ? 0 : Math.round(r.ratio * 100),
       carryLine: r.limitCents !== null && r.carryCents > 0 ? `Limit ${money(r.limitCents)} + ${money(r.carryCents)} from last month` : '',
       fromHint: r.limitCents !== null && r.limitFrom === month ? `Applies from ${monthLabel(month)} on` : '',
-      monthTitle: monthLabel(month) };
+      href: categorySearchHref(r.categoryId, monthStart(month), lastDayOf(month), 'budgets'),
+      monthTitle: monthLabel(month), ...toComeLines(r, left, toCome) };
+  }
+
+  /** The "still to come" lines for a row with a limit (Home's daily amount sets these bills aside). */
+  function toComeLines(r: BudgetRow, left: number, toCome: BillToCome[]): { toComeLine: string; everydayLine: string } {
+    if (r.availableCents === null || toCome.length === 0) return { toComeLine: '', everydayLine: '' };
+    const cents = toCome.reduce((n, b) => n + b.cents, 0);
+    const one = toCome[0] as BillToCome;
+    const toComeLine = toCome.length === 1
+      ? `${money(cents)} of it is still to come: ${one.note || r.name} on the ${ordinal(Number(one.date.slice(8)))}`
+      : `${money(cents)} still to come in ${toCome.length} bills`;
+    const everyday = left - cents;
+    return { toComeLine, everydayLine: everyday < 0 ? "Bills still to come are more than what's left" : `Everyday money left: ${money(everyday)}` };
   }
 
   function viewLocals(month: Month): Record<string, unknown> {
-    const rows = repo.budgetProgress(month).map((r) => present(r, month));
+    const toCome = billsFor(month);
+    const rows = repo.budgetProgress(month).map((r) => present(r, month, toCome.get(r.categoryId)));
     const limited = rows.filter((r) => r.availableCents !== null);
     // what's available: each limit plus anything rolled over into it
     const limit = limited.reduce((s, r) => s + (r.availableCents ?? 0), 0);
@@ -84,7 +113,7 @@ export function budgetsRouter(ctx: RouteCtx): Router {
       notFound(res, 'category');
       return undefined;
     }
-    return present(row, month);
+    return present(row, month, billsFor(month).get(id));
   };
 
   router.get('/budgets', (req, res) => {

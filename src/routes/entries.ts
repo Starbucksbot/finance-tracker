@@ -211,8 +211,9 @@ export function entriesRouter(ctx: RouteCtx): Router {
    * "Paid with": the person's open cards, plus the account the entry already uses if it isn't
    * one of them (a hidden card, an account from before), so editing keeps it.
    */
+  const openCards = (): MoneyAccount[] => repo.listAccounts(today()).filter((a) => a.kind === 'card');
   const pickerCards = (current: string): MoneyAccount[] => {
-    const cards = repo.listAccounts(today()).filter((a) => a.kind === 'card');
+    const cards = openCards();
     const keep = /^\d{1,15}$/.test(current) ? Number(current) : null;
     if (keep !== null && !cards.some((c) => c.id === keep)) {
       const a = repo.getAccount(keep, today());
@@ -311,7 +312,9 @@ export function entriesRouter(ctx: RouteCtx): Router {
     const lastSaved = split ? `Saved · ${ctx.money(split.totalCents)} split ${split.parts} ways`
       : saved && saved.categoryId !== null ? savedText(saved.amountCents, saved.categoryId) : '';
     const splitOpen = req.query['split'] === '1' ? '1' : '';
-    renderSheet(req, res, 'entry-form', formLocals(date.slice(0, 7), blank(type, date, splitOpen), {}, { back: backFrom(req.query['back']), lastSaved }));
+    // …and keep the card it was paid with, if that's still one of the open cards on offer.
+    const card = saved?.accountId != null && type !== 'income' && openCards().some((c) => c.id === saved.accountId) ? String(saved.accountId) : '';
+    renderSheet(req, res, 'entry-form', formLocals(date.slice(0, 7), blank(type, date, splitOpen, card), {}, { back: backFrom(req.query['back']), lastSaved }));
   });
 
   const collect = (issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey> }>, errors: Partial<Record<Field, string>>): void => {
@@ -412,15 +415,19 @@ export function entriesRouter(ctx: RouteCtx): Router {
     return { ok: false as const };
   };
 
-  /** "Save & add another": same type and date, empty amount and note, the last save shown. */
-  const another = (req: Request, res: Response, d: { type: string; date: string }, newId: number, saved: string, back: string | null): void => {
+  /**
+   * "Save & add another": same type, date and card ("Paid with"), empty amount and note, the
+   * last save shown. Without JavaScript /add?saved= picks the card up from the saved entry.
+   */
+  const another = (req: Request, res: Response, d: { type: string; date: string; accountId: number | null }, newId: number, saved: string, back: string | null): void => {
+    const accountId = d.accountId === null ? '' : String(d.accountId);
     if (!isHtmx(req)) {
       const q = new URLSearchParams({ type: d.type, date: d.date, saved: String(newId), ...(back ? { back } : {}) });
       res.redirect(303, `/add?${q.toString()}`);
       return;
     }
     res.set('HX-Trigger', JSON.stringify({ [CHANGED]: true }));
-    res.render('partials/entry-form', formLocals(d.date.slice(0, 7), blank(d.type, d.date), {}, { back, lastSaved: saved }));
+    res.render('partials/entry-form', formLocals(d.date.slice(0, 7), blank(d.type, d.date, '', accountId), {}, { back, lastSaved: saved }));
   };
 
   router.post('/entries', (req, res) => {

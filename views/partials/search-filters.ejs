@@ -5,6 +5,7 @@
 <%# A plain GET form: applying it loads the results page, so the URL holds every filter. %>
 <form method="get" action="/entries/search" class="sheet-form">
   <% if (values.q.trim()) { %><input type="hidden" name="q" value="<%= values.q.trim() %>"><% } %>
+  <% if (values.via) { %><input type="hidden" name="via" value="<%= values.via %>"><% } %>
 
   <fieldset class="seg">
     <legend class="sr-only">Type</legend>

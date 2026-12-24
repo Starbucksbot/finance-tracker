@@ -128,16 +128,26 @@ export function monthBudgetOf(db: Db, userId: number, month: Month): number {
 /** The entries repeating expense rules were set up from (typed in, so recurring_id is NULL). */
 const FIRST_ENTRIES = `SELECT first_entry_id FROM recurring WHERE user_id = ? AND kind = 'expense' AND first_entry_id IS NOT NULL`;
 
+/** One repeating bill in a month (see `repeatBillsOf`). */
+interface RepeatBill {
+  date: string;
+  cents: number;
+  /** Not entered yet: a repeat of a running rule still to be posted. */
+  due: boolean;
+  /** The rule's note (still-due bills only; '' otherwise). */
+  note: string;
+}
+
 /**
  * Repeating bills in `month`, per category, by date: repeats of running expense rules dated in the
  * month, entered already or still due, and the entry each rule was set up from (a bill too).
  */
-function repeatBillsOf(db: Db, userId: number, month: Month): Map<number, Array<{ date: string; cents: number }>> {
+function repeatBillsOf(db: Db, userId: number, month: Month): Map<number, RepeatBill[]> {
   const end = shiftDay(monthEnd(month), -1);
-  const out = new Map<number, Array<{ date: string; cents: number }>>();
-  const add = (categoryId: number, date: string, cents: number): void => {
+  const out = new Map<number, RepeatBill[]>();
+  const add = (categoryId: number, bill: RepeatBill): void => {
     const list = out.get(categoryId) ?? [];
-    list.push({ date, cents });
+    list.push(bill);
     out.set(categoryId, list);
   };
   const posted = db.prepare(
@@ -145,15 +155,39 @@ function repeatBillsOf(db: Db, userId: number, month: Month): Map<number, Array<
      WHERE user_id = ? AND kind = 'expense' AND (recurring_id IS NOT NULL OR id IN (${FIRST_ENTRIES})) AND date >= ? AND date <= ?
      GROUP BY category_id, date`,
   ).all(userId, userId, monthStart(month), end) as Array<{ categoryId: number; date: string; cents: number }>;
-  for (const r of posted) add(r.categoryId, r.date, r.cents);
+  for (const r of posted) add(r.categoryId, { date: r.date, cents: r.cents, due: false, note: '' });
   const rules = db.prepare(
-    `SELECT id, category_id AS categoryId, amount_cents AS amountCents, cadence, day, next_date AS nextDate
+    `SELECT id, category_id AS categoryId, amount_cents AS amountCents, note, cadence, day, next_date AS nextDate
      FROM recurring WHERE user_id = ? AND kind = 'expense' AND paused = 0 AND next_date <= ?`,
-  ).all(userId, end) as Array<{ id: number; categoryId: number; amountCents: number; cadence: Cadence; day: number; nextDate: string }>;
+  ).all(userId, end) as Array<{ id: number; categoryId: number; amountCents: number; note: string; cadence: Cadence; day: number; nextDate: string }>;
   for (const r of rules) {
-    for (const date of occurrencesBetween(r, r.nextDate, monthStart(month), end)) add(r.categoryId, date, r.amountCents);
+    for (const date of occurrencesBetween(r, r.nextDate, monthStart(month), end)) {
+      add(r.categoryId, { date, cents: r.amountCents, due: true, note: r.note });
+    }
   }
   for (const list of out.values()) list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return out;
+}
+
+/** A repeating bill not entered yet (Budgets: "still to come"). */
+export interface BillToCome {
+  date: string;
+  cents: number;
+  /** The rule's note ('' when it has none). */
+  note: string;
+}
+
+/**
+ * The repeating bills still to come in `month`, per category, by date: the same bills the daily
+ * amount sets aside (`repeatBillsOf`), less the ones already entered. Repeats up to today are
+ * posted on each request, so these are the ones due later.
+ */
+export function billsToComeOf(db: Db, userId: number, month: Month): Map<number, BillToCome[]> {
+  const out = new Map<number, BillToCome[]>();
+  for (const [categoryId, list] of repeatBillsOf(db, userId, month)) {
+    const due = list.filter((b) => b.due).map(({ date, cents, note }) => ({ date, cents, note }));
+    if (due.length > 0) out.set(categoryId, due);
+  }
   return out;
 }
 
@@ -364,6 +398,11 @@ export function budgetMethods(db: Db, uid: Uid) {
      */
     dailyAmount(today: string): DailyAmount {
       return budgetedAllowance(db, uid(), today);
+    },
+
+    /** Repeating bills still to come in `month`, per category (see `billsToComeOf`). */
+    billsToCome(month: Month): Map<number, BillToCome[]> {
+      return billsToComeOf(db, uid(), month);
     },
 
     /** Home's budget line for `month` (null = no category has a limit then). */

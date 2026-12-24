@@ -233,3 +233,49 @@ export function rolloverMonths(
 }
 
 const clamp01 = (n: number): number => Math.min(1, Math.max(0, n));
+
+/** A due day's date in a month ('YYYY-MM-DD'); past the month's end it falls on the last day (31 → Feb 28). */
+export function dueDateIn(month: Month, dueDay: number): string {
+  const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+  return `${month}-${String(Math.min(dueDay, last)).padStart(2, '0')}`;
+}
+
+/** Where a card's or loan's next payment stands (see dueState). */
+export interface DueState {
+  /** The due date that matters now: this month's, or next month's once this month's was met. */
+  due: string;
+  /** A payment made since the due date before `due` (up to today) covers it. */
+  paid: boolean;
+  /** This month's due date went by with nothing paid since the one before it. */
+  passed: boolean;
+  /** The due date after `due`. */
+  next: string;
+}
+
+/**
+ * Which due date a card or loan is working towards, and whether it's paid. A payment covers a due
+ * date when it's dated after the due date before it, up to and including it: paying on Dec 30 for
+ * a card due on the 3rd covers Jan 3. A payment after a due date that nothing covered is a late
+ * payment of that one (only a second one counts towards the next). Payments after today
+ * (scheduled ones) don't count yet. The same rule is used by the rows, the bills calendar and
+ * the due-date reminders, so they always agree. `paymentDates`: that account's payments, at
+ * least from the start of last month.
+ */
+export function dueState(today: string, dueDay: number, paymentDates: string[], addedOn?: string): DueState {
+  const month = today.slice(0, 7);
+  const prev = dueDateIn(shiftMonth(month, -1), dueDay);
+  const cur = dueDateIn(month, dueDay);
+  const next = dueDateIn(shiftMonth(month, 1), dueDay);
+  const pays = paymentDates.filter((d) => d <= today);
+  const count = (after: string, upTo: string): number => pays.filter((d) => d > after && d <= upTo).length;
+  if (today <= cur) return { due: cur, paid: count(prev, today) > 0, passed: false, next };
+  const onTime = count(prev, cur) > 0;
+  const since = count(cur, today);
+  if (!onTime && since === 0) {
+    // Nothing paid, but this month's due date came before the card or loan was added here: it
+    // isn't a missed payment as far as the app knows, so the next due date is the one to pay.
+    if (addedOn && addedOn <= today && cur < addedOn) return { due: next, paid: false, passed: false, next: dueDateIn(shiftMonth(month, 2), dueDay) };
+    return { due: cur, paid: false, passed: true, next };
+  }
+  return { due: next, paid: since > (onTime ? 0 : 1), passed: false, next: dueDateIn(shiftMonth(month, 2), dueDay) };
+}

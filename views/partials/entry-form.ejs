@@ -19,7 +19,7 @@
     <div class="chips favs">
       <% favorites.forEach(function (f) { %>
         <button type="button" class="fav cat-<%= f.categoryId %>" data-fav-type="<%= f.kind %>" data-fav-cat="<%= f.categoryId %>"
-                data-fav-amount="<%= f.amount %>" data-fav-note="<%= f.note %>"><i class="dot" aria-hidden="true"></i><%= f.label %></button>
+                data-fav-amount="<%= f.amount %>" data-fav-note="<%= f.note %>" data-fav-account="<%= f.accountId === null ? '' : f.accountId %>"><i class="dot" aria-hidden="true"></i><%= f.label %></button>
       <% }); %>
     </div>
   <% } %>
@@ -87,7 +87,15 @@
   <% } %>
 
   <label class="lab" for="entry-date">Date</label>
-  <input id="entry-date" class="field" type="date" name="date" value="<%= values.date %>" required>
+  <%# Today / Yesterday set the date from body's data-today (app.js shows them; without
+      JavaScript it's the plain date field). %>
+  <div class="date-row">
+    <input id="entry-date" class="field" type="date" name="date" value="<%= values.date %>" required>
+    <div class="date-quick" data-date-quick hidden>
+      <button type="button" class="day-chip" data-date-shift="0">Today</button>
+      <button type="button" class="day-chip" data-date-shift="-1">Yesterday</button>
+    </div>
+  </div>
   <% if (errors.date) { %><p class="msg msg-error" role="alert"><%= errors.date %></p><% } %>
 
   <%# Only for people with a card (Money tab); hidden for income (app.css). A card purchase is
@@ -129,7 +137,11 @@
   </datalist>
   <% if (errors.note) { %><p class="msg msg-error" role="alert"><%= errors.note %></p><% } %>
 
-  <button type="submit" class="btn btn-primary">Save</button>
+  <%# Only Save stays in view while the sheet scrolls (sticky, app.css), so the footer stays small
+      above the keyboard; "Save & add another" and Delete sit below it. %>
+  <div class="sheet-foot">
+    <button type="submit" class="btn btn-primary">Save</button>
+  </div>
   <% if (!entryId) { %>
     <button type="submit" name="another" value="1" class="btn btn-secondary">Save &amp; add another</button>
   <% } %>

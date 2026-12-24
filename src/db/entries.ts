@@ -127,6 +127,8 @@ export interface Favorite {
   categoryName: string;
   amountCents: number;
   note: string;
+  /** The card it's most often paid with (open, still the person's own; never for income), or null. */
+  accountId: number | null;
   uses: number;
 }
 
@@ -404,18 +406,30 @@ export function entryMethods(db: Db, uid: Uid) {
 
     /**
      * The person's most frequent (kind, category, amount, note) combos since `since`, used at
-     * least `minUses` times, entered by hand, in active categories. Most used first.
+     * least `minUses` times, entered by hand, in active categories. Most used first. A combo is
+     * one shortcut however it was paid; it carries the card ("Paid with") used most often for it
+     * (on a tie, the latest), but only one the "Paid with" picker still offers: the person's own
+     * open card, for spending or a refund. Anything else counts as cash or debit (null).
      */
     favorites(since: string, limit = 6, minUses = 3): Favorite[] {
       return db.prepare(
-        `SELECT e.kind, e.category_id AS categoryId, c.name AS categoryName, e.amount_cents AS amountCents,
-                MAX(e.note) AS note, COUNT(*) AS uses
-         FROM entries e JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
-         WHERE e.user_id = ? AND ${LOGGED} AND e.recurring_id IS NULL AND e.split_id IS NULL
-           AND e.date >= ? AND c.archived = 0
-         GROUP BY e.kind, e.category_id, e.amount_cents, lower(trim(e.note))
-         HAVING COUNT(*) >= ?
-         ORDER BY uses DESC, MAX(e.id) DESC
+        `WITH u AS (
+           SELECT e.id, e.kind, e.category_id, c.name, e.amount_cents, e.note, lower(trim(e.note)) AS nk, a.id AS acc
+           FROM entries e JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
+           LEFT JOIN accounts a ON a.id = e.account_id AND a.user_id = e.user_id
+             AND a.kind = 'card' AND a.archived = 0 AND e.kind <> 'income'
+           WHERE e.user_id = ? AND ${LOGGED} AND e.recurring_id IS NULL AND e.split_id IS NULL
+             AND e.date >= ? AND c.archived = 0
+         ), g AS (
+           SELECT kind, category_id, MAX(name) AS name, amount_cents, nk, MAX(note) AS note, COUNT(*) AS uses, MAX(id) AS last
+           FROM u GROUP BY kind, category_id, amount_cents, nk HAVING COUNT(*) >= ?
+         )
+         SELECT g.kind, g.category_id AS categoryId, g.name AS categoryName, g.amount_cents AS amountCents, g.note,
+                (SELECT u.acc FROM u WHERE u.kind = g.kind AND u.category_id = g.category_id
+                   AND u.amount_cents = g.amount_cents AND u.nk = g.nk
+                 GROUP BY u.acc ORDER BY COUNT(*) DESC, MAX(u.id) DESC LIMIT 1) AS accountId,
+                g.uses
+         FROM g ORDER BY g.uses DESC, g.last DESC
          LIMIT ?`,
       ).all(uid(), since, minUses, limit) as Favorite[];
     },

@@ -88,7 +88,8 @@ export function occurrencesBetween(s: Schedule, nextDate: string, from: string, 
   return dueDates(s, catchUp(s, nextDate, from), to, max).dates;
 }
 
-const ordinal = (n: number): string => {
+/** 1 → "1st", 22 → "22nd", 13 → "13th". */
+export const ordinal = (n: number): string => {
   const rem100 = n % 100;
   if (rem100 >= 11 && rem100 <= 13) return `${n}th`;
   return `${n}${({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th'}`;

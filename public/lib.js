@@ -52,6 +52,19 @@
     }
   }
 
+  /**
+   * 'YYYY-MM-DD' `days` after `ymd` (negative: before), or null if `ymd` isn't a real day.
+   * Worked out in UTC on the date alone, so no time zone or summer time can move it.
+   */
+  function shiftDay(ymd, days) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd ?? ''));
+    if (!m) return null;
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    if (d.toISOString().slice(0, 10) !== ymd) return null; // 2026-02-30 and the like
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  }
+
   /** The longest a page may sit hidden before it's refreshed when it comes back. */
   const STALE_MS = 60 * 1000;
 
@@ -65,5 +78,5 @@
     return null;
   }
 
-  globalThis.moneyLib = Object.freeze({ amountCents, outside, dayIn, onResume, STALE_MS });
+  globalThis.moneyLib = Object.freeze({ amountCents, outside, dayIn, shiftDay, onResume, STALE_MS });
 })();

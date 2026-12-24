@@ -12,9 +12,11 @@ export interface NotifySettings {
   goals: boolean;
   recap: boolean;
   recurring: boolean;
+  /** Card and loan payments: the day before the due day, and on it, while still unpaid. */
+  due: boolean;
 }
 
-export const DEFAULT_NOTIFY: Readonly<NotifySettings> = { remindHour: 20, budget: true, goals: true, recap: true, recurring: false };
+export const DEFAULT_NOTIFY: Readonly<NotifySettings> = { remindHour: 20, budget: true, goals: true, recap: true, recurring: false, due: true };
 
 /** Phones/browsers kept per person (the oldest goes when another is added). */
 export const MAX_PUSH_SUBSCRIPTIONS = 10;
@@ -25,14 +27,15 @@ interface NotifySettingsRow {
   goals: number;
   recap: number;
   recurring: number;
+  due: number;
 }
 
 const NOTIFY_SETTINGS_SELECT =
-  'SELECT remind_hour AS remindHour, budget, goals, recap, recurring FROM notify_settings';
+  'SELECT remind_hour AS remindHour, budget, goals, recap, recurring, due FROM notify_settings';
 
 const toNotifySettings = (r: NotifySettingsRow | undefined): NotifySettings =>
   r
-    ? { remindHour: r.remindHour, budget: r.budget === 1, goals: r.goals === 1, recap: r.recap === 1, recurring: r.recurring === 1 }
+    ? { remindHour: r.remindHour, budget: r.budget === 1, goals: r.goals === 1, recap: r.recap === 1, recurring: r.recurring === 1, due: r.due === 1 }
     : { ...DEFAULT_NOTIFY };
 
 /** Push methods of a person's repo (their own devices and choices). */
@@ -75,10 +78,10 @@ export function pushMethods(db: Db, uid: Uid) {
 
     setNotifySettings(s: NotifySettings): void {
       db.prepare(
-        `INSERT INTO notify_settings (user_id, remind_hour, budget, goals, recap, recurring) VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO notify_settings (user_id, remind_hour, budget, goals, recap, recurring, due) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (user_id) DO UPDATE SET remind_hour = excluded.remind_hour, budget = excluded.budget,
-           goals = excluded.goals, recap = excluded.recap, recurring = excluded.recurring`,
-      ).run(uid(), s.remindHour, s.budget ? 1 : 0, s.goals ? 1 : 0, s.recap ? 1 : 0, s.recurring ? 1 : 0);
+           goals = excluded.goals, recap = excluded.recap, recurring = excluded.recurring, due = excluded.due`,
+      ).run(uid(), s.remindHour, s.budget ? 1 : 0, s.goals ? 1 : 0, s.recap ? 1 : 0, s.recurring ? 1 : 0, s.due ? 1 : 0);
     },
   };
 }
@@ -151,7 +154,7 @@ export function createNotifyRepo(db: Db) {
       const rows = db.prepare(
         `SELECT u.id, u.time_zone AS timeZone, u.currency,
                 (SELECT COUNT(*) FROM push_subscriptions p WHERE p.user_id = u.id) AS subscriptions,
-                s.user_id IS NOT NULL AS hasSettings, s.remind_hour AS remindHour, s.budget, s.goals, s.recap, s.recurring
+                s.user_id IS NOT NULL AS hasSettings, s.remind_hour AS remindHour, s.budget, s.goals, s.recap, s.recurring, s.due
          FROM users u LEFT JOIN notify_settings s ON s.user_id = u.id ORDER BY u.id`,
       ).all() as Array<{ id: number; timeZone: string | null; currency: string | null; subscriptions: number; hasSettings: number } & NotifySettingsRow>;
       return rows.map((r) => ({

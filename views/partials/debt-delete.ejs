@@ -1,11 +1,13 @@
+<%# Opened from Home (?from=home): links and saves keep that, and a save reloads Home instead of the Money view. %>
+<% const fh = locals.fromHome ? '?from=home' : ''; const tgt = locals.fromHome ? '#sheet-body' : '#savings-view'; const swp = locals.fromHome ? 'innerHTML' : 'outerHTML'; %>
 <div class="sheet-head">
   <h2><%= title %></h2>
-  <a class="icon-btn" href="/savings" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+  <a class="icon-btn" href="<%= locals.fromHome ? '/' : '/savings' %>" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
 </div>
 <p class="note"><% if (goal) { %>Its payoff goal will be deleted too. <% } %>This can't be undone.</p>
-<form method="post" action="/savings/debts/<%= a.id %>/delete" hx-post="/savings/debts/<%= a.id %>/delete"
-      hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form tight">
+<form method="post" action="/savings/debts/<%= a.id %>/delete<%= fh %>" hx-post="/savings/debts/<%= a.id %>/delete<%= fh %>"
+      hx-target="<%= tgt %>" hx-swap="<%= swp %>" class="sheet-form tight">
   <input type="hidden" name="_csrf" value="<%= csrf %>">
   <button type="submit" class="btn btn-danger">Delete</button>
-  <a class="btn btn-secondary sheet-link" href="/savings/debts/<%= a.id %>" hx-get="/savings/debts/<%= a.id %>" hx-target="#sheet-body">Keep it</a>
+  <a class="btn btn-secondary sheet-link" href="/savings/debts/<%= a.id %><%= fh %>" hx-get="/savings/debts/<%= a.id %><%= fh %>" hx-target="#sheet-body">Keep it</a>
 </form>

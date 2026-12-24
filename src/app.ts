@@ -124,6 +124,15 @@ export function createApp(
     });
   });
 
+  // The offline page sw.js caches at install. Static (no names, no amounts) and open to anyone,
+  // with the same security headers as every page; no-cache so a new worker caches today's copy.
+  app.get('/offline.html', (_req, res, next) => {
+    res.set('Cache-Control', 'no-cache');
+    res.sendFile(join(rootDir, 'public/offline.html'), { cacheControl: false }, (err) => {
+      if (err) next(err);
+    });
+  });
+
   app.use(express.static(join(rootDir, 'public'), { index: false, maxAge: 0 }));
 
   // htmx is served from node_modules (no CDN).

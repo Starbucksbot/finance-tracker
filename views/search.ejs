@@ -1,7 +1,8 @@
 <%- include('partials/head', { title, csrf }) %>
 <main class="page has-nav">
-  <a class="back" href="/entries"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Entries</a>
-  <h1>Search</h1>
+  <a class="back" href="<%= backHref %>"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><%= backLabel %></a>
+  <h1 class="search-title"><%= heading %></h1>
+  <% if (filterLine) { %><p class="search-for muted"><%= filterLine %></p><% } %>
   <%# Typing searches as you go (htmx, the URL follows); Enter or no JavaScript loads this page. %>
   <form class="search-bar" method="get" action="/entries/search" role="search">
     <input class="field" type="search" name="q" value="<%= values.q %>" maxlength="100" placeholder="Search notes and categories"
@@ -10,7 +11,7 @@
            hx-target="#search-results" hx-swap="outerHTML">
     <% if (values.kind === 'expense' || values.kind === 'income' || values.kind === 'refund') { %><input type="hidden" name="kind" value="<%= values.kind %>"><% } %>
     <% values.cat.forEach(function (c) { %><input type="hidden" name="cat" value="<%= c %>"><% }); %>
-    <% ['min', 'max', 'from', 'to'].forEach(function (k) { if (values[k]) { %><input type="hidden" name="<%= k %>" value="<%= values[k] %>"><% } }); %>
+    <% ['min', 'max', 'from', 'to', 'via'].forEach(function (k) { if (values[k]) { %><input type="hidden" name="<%= k %>" value="<%= values[k] %>"><% } }); %>
     <a class="btn btn-secondary<%= filterCount ? ' on' : '' %>" href="<%= filtersUrl %>" hx-get="/entries/search/filters" hx-include="closest form" hx-target="#sheet-body">Filters<%= filterCount ? ' · ' + filterCount : '' %></a>
   </form>
   <p class="sr-only" role="status" aria-live="polite" data-search-status></p>

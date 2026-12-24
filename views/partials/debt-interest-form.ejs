@@ -1,8 +1,10 @@
+<%# Opened from Home (?from=home): links and saves keep that, and a save reloads Home instead of the Money view. %>
+<% const fh = locals.fromHome ? '?from=home' : ''; const tgt = locals.fromHome ? '#sheet-body' : '#savings-view'; const swp = locals.fromHome ? 'innerHTML' : 'outerHTML'; %>
 <div class="sheet-head">
   <h2><%= title %></h2>
-  <a class="icon-btn" href="/savings/debts/<%= d.id %>" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+  <a class="icon-btn" href="/savings/debts/<%= d.id %><%= fh %>" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
 </div>
-<form method="post" action="<%= action %>" hx-post="<%= action %>" hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form">
+<form method="post" action="<%= action + fh %>" hx-post="<%= action + fh %>" hx-target="<%= tgt %>" hx-swap="<%= swp %>" class="sheet-form">
   <input type="hidden" name="_csrf" value="<%= csrf %>">
   <% if (errors.form) { %><p class="msg msg-error" role="alert"><%= errors.form %></p><% } %>
 

@@ -44,6 +44,8 @@ export interface MoneyAccount {
   planCents: number | null;
   minCents: number | null;
   dueDay: number | null;
+  /** 'YYYY-MM-DD' it was added to the app (UTC): due dates before it are not missed payments. */
+  addedOn: string;
   /** Cash: what's in it. Investment: what it's worth. Card/loan: what's owed. */
   balanceCents: number;
   /** Cards and loans only. */
@@ -146,6 +148,8 @@ export interface DebtAccount extends MoneyAccount {
   interestThisYearCents: number;
   /** Payments made to it this month. */
   paidThisMonthCents: number;
+  /** Dates of its payments from the start of last month to today, oldest first (for dueState). */
+  paymentDates: string[];
   /** 0–1: how much of what was owed when it was added is paid off now; null when nothing was owed then. */
   paidOffPct: number | null;
 }
@@ -227,6 +231,8 @@ interface AccountRow {
   plan_cents: number | null;
   min_cents: number | null;
   due_day: number | null;
+  /** 'YYYY-MM-DD' the account was added (UTC). */
+  added_on: string;
   balance: number;
 }
 
@@ -247,7 +253,7 @@ export function moneyMethods(db: Db, uid: Uid) {
   const accountRow = (id: number, before: string = ALL_DATES): AccountRow | undefined =>
     db.prepare(
       `SELECT a.id, a.name, a.kind, a.color, a.archived, a.opening_cents, a.apr_bp, a.plan_cents,
-              a.min_cents, a.due_day, ${BALANCE_SQL} AS balance
+              a.min_cents, a.due_day, substr(a.created_at, 1, 10) AS added_on, ${BALANCE_SQL} AS balance
        FROM accounts a WHERE a.id = ? AND a.user_id = ?`,
     ).get(before, id, uid()) as AccountRow | undefined;
 
@@ -268,6 +274,7 @@ export function moneyMethods(db: Db, uid: Uid) {
     planCents: r.plan_cents,
     minCents: r.min_cents,
     dueDay: r.due_day,
+    addedOn: r.added_on,
     balanceCents: r.balance,
     plan: isDebt(r.kind) ? debtPlan(r.balance, r.apr_bp, r.plan_cents, r.min_cents, thisMonth) : null,
   });
@@ -402,7 +409,7 @@ export function moneyMethods(db: Db, uid: Uid) {
       self.accrueInterest(today);
       const rows = db.prepare(
         `SELECT a.id, a.name, a.kind, a.color, a.archived, a.opening_cents, a.apr_bp, a.plan_cents,
-                a.min_cents, a.due_day, ${BALANCE_SQL} AS balance
+                a.min_cents, a.due_day, substr(a.created_at, 1, 10) AS added_on, ${BALANCE_SQL} AS balance
          FROM accounts a WHERE a.user_id = ? AND (? OR a.archived = 0)
          ORDER BY CASE a.kind WHEN 'checking' THEN 0 WHEN 'savings' THEN 1 WHEN 'investment' THEN 2
                               WHEN 'card' THEN 3 ELSE 4 END,
@@ -857,6 +864,10 @@ export function moneyMethods(db: Db, uid: Uid) {
         ).all(`${year}-01-01`, nextDay(today), monthStart(month), nextDay(today), uid()) as Array<{ id: number; interest: number; paid: number }>)
           .map((r) => [r.id, r]),
       );
+      const dates = new Map<number, string[]>();
+      for (const p of self.debtPaymentsBetween(monthStart(prevMonth(month)), today)) {
+        dates.set(p.accountId, [...(dates.get(p.accountId) ?? []), p.date]);
+      }
       const accounts = all.map((a): DebtAccount => {
         const r = per.get(a.id);
         const owed = Math.max(0, a.balanceCents);
@@ -864,6 +875,7 @@ export function moneyMethods(db: Db, uid: Uid) {
           ...a,
           interestThisYearCents: r?.interest ?? 0,
           paidThisMonthCents: r?.paid ?? 0,
+          paymentDates: dates.get(a.id) ?? [],
           paidOffPct: a.openingCents > 0 ? Math.min(1, Math.max(0, (a.openingCents - owed) / a.openingCents)) : null,
         };
       });

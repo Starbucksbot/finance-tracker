@@ -30,14 +30,16 @@
         <span><%= vsPrevCents > 0 ? 'more' : 'less' %> than <%= prevTitle %></span>
       <% } %>
     </li>
-    <li>
-      <small>Biggest category</small>
-      <% if (biggest) { %>
-        <strong><%= biggest.name %></strong><span><%= money(biggest.cents) %></span>
-      <% } else { %>
-        <strong>No spending</strong>
-      <% } %>
-    </li>
+    <% if (biggest) { %>
+      <li class="recap-link">
+        <a href="<%= biggest.href %>">
+          <span class="recap-text"><small>Biggest category</small><strong><%= biggest.name %></strong><span><%= money(biggest.cents) %></span></span>
+          <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </a>
+      </li>
+    <% } else { %>
+      <li><small>Biggest category</small><strong>No spending</strong></li>
+    <% } %>
     <li><small>No-spend days</small><strong><%= noSpendDays %></strong></li>
     <li><small>Longest streak in <%= monthOnly %></small><strong><%= longestStreak %> <%= longestStreak === 1 ? 'day' : 'days' %></strong></li>
   </ul>

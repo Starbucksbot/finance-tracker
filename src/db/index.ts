@@ -524,6 +524,9 @@ CREATE TABLE budgets (
      -- the hand-entered entry a repeating rule was set up from (its first occurrence; the rule
      -- starts at the next one): the Home daily amount sets it aside as a bill, like the repeats
      ALTER TABLE recurring ADD COLUMN first_entry_id INTEGER REFERENCES entries(id) ON DELETE SET NULL;`,
+    // 11: "Card and loan payments due" push choice (on for everyone who already has choices saved,
+    // like the default for people who never chose)
+    `ALTER TABLE notify_settings ADD COLUMN due INTEGER NOT NULL DEFAULT 1 CHECK (due IN (0, 1));`,
   ];
 }
 

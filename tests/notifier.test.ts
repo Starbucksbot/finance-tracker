@@ -1,6 +1,7 @@
 import { createECDH, randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { openDb, type Db } from '../src/db/index.js';
+import Database from 'better-sqlite3';
+import { loadMigrations, migrate, openDb, type Db } from '../src/db/index.js';
 import { createAuthRepo, createHouseholdRepo, createNotifyRepo, createRepo, type Repo } from '../src/db/repo.js';
 import { createNotifier, type PushPayload, type SendFn } from '../src/notifier.js';
 import { b64url, type PushResult } from '../src/webpush.js';
@@ -96,10 +97,10 @@ describe('notifier: daily reminder', () => {
     const me = t.mk('me');
     t.subscribe(me, EP('me'));
     const r = createRepo(t.db, me);
-    r.setNotifySettings({ remindHour: 7, budget: true, goals: true, recap: true, recurring: false });
+    r.setNotifySettings({ remindHour: 7, budget: true, goals: true, recap: true, recurring: false, due: false });
     expect(await t.tickAt('2026-12-23T01:00:00Z')).toEqual([]);
     expect(await t.tickAt('2026-12-23T12:00:00Z')).toHaveLength(1); // 07:00 New York
-    r.setNotifySettings({ remindHour: null, budget: true, goals: true, recap: true, recurring: false });
+    r.setNotifySettings({ remindHour: null, budget: true, goals: true, recap: true, recurring: false, due: false });
     expect(await t.tickAt('2026-12-24T12:00:00Z')).toEqual([]);
   });
 
@@ -203,7 +204,7 @@ describe('notifier: budget alerts', () => {
     const me = t.mk('me');
     t.subscribe(me, EP('me'));
     const r = createRepo(t.db, me);
-    r.setNotifySettings({ remindHour: null, budget: false, goals: true, recap: true, recurring: false });
+    r.setNotifySettings({ remindHour: null, budget: false, goals: true, recap: true, recurring: false, due: false });
     r.setBudget(cat(r, 'Groceries'), '2026-12', 10_000);
     r.createEntry({ date: '2026-12-05', amountCents: 9_000, categoryId: cat(r, 'Groceries'), note: '' });
     t.notifier.entrySaved(me);
@@ -218,7 +219,7 @@ describe('notifier: recap, badges, repeating entries', () => {
     const me = t.mk('me');
     t.subscribe(me, EP('me'));
     const r = createRepo(t.db, me);
-    r.setNotifySettings({ remindHour: null, budget: true, goals: false, recap: true, recurring: false });
+    r.setNotifySettings({ remindHour: null, budget: true, goals: false, recap: true, recurring: false, due: false });
     r.createEntry({ date: '2026-12-05', amountCents: 500, categoryId: cat(r, 'Groceries'), note: '' });
 
     expect(await t.tickAt('2027-01-01T13:55:00Z')).toEqual([]); // 08:55 New York
@@ -241,7 +242,7 @@ describe('notifier: recap, badges, repeating entries', () => {
     t.subscribe(ann, EP('ann'));
     t.subscribe(ben, EP('ben'));
     for (const id of [ann, ben]) {
-      createRepo(t.db, id).setNotifySettings({ remindHour: null, budget: false, goals: true, recap: false, recurring: false });
+      createRepo(t.db, id).setNotifySettings({ remindHour: null, budget: false, goals: true, recap: false, recurring: false, due: false });
     }
     const a = createRepo(t.db, ann);
     const b = createRepo(t.db, ben);
@@ -296,14 +297,14 @@ describe('notifier: recap, badges, repeating entries', () => {
     t.subscribe(me, EP('me'));
     for (const id of [me, nodevice]) {
       const r = createRepo(t.db, id);
-      r.setNotifySettings({ remindHour: null, budget: false, goals: false, recap: false, recurring: false });
+      r.setNotifySettings({ remindHour: null, budget: false, goals: false, recap: false, recurring: false, due: false });
       const res = r.createRecurring({ kind: 'expense', amountCents: 120_000, categoryId: cat(r, 'Rent'), note: 'Rent', cadence: 'monthly', day: 23, nextDate: '2026-12-23' });
       if (!res.ok) throw new Error('rule');
     }
     expect(await t.tickAt('2026-12-23T06:00:00Z')).toEqual([]); // 01:00 New York; digest is off
     for (const id of [me, nodevice]) expect(createRepo(t.db, id).listEntries('2026-12')).toHaveLength(1);
 
-    createRepo(t.db, me).setNotifySettings({ remindHour: null, budget: false, goals: false, recap: false, recurring: true });
+    createRepo(t.db, me).setNotifySettings({ remindHour: null, budget: false, goals: false, recap: false, recurring: true, due: false });
     expect(await t.tickAt('2026-12-23T06:05:00Z')).toEqual([]); // 01:05: never overnight
     expect(await t.tickAt('2026-12-23T12:55:00Z')).toEqual([]); // 07:55
     const digest = await t.tickAt('2026-12-23T13:00:00Z'); // 08:00 New York
@@ -319,7 +320,7 @@ describe('notifier: recap, badges, repeating entries', () => {
     const me = t.mk('me');
     t.subscribe(me, EP('me'));
     const r = createRepo(t.db, me);
-    r.setNotifySettings({ remindHour: null, budget: true, goals: true, recap: false, recurring: false });
+    r.setNotifySettings({ remindHour: null, budget: true, goals: true, recap: false, recurring: false, due: false });
     const sav = r.createAccount({ name: 'HYSA', kind: 'savings', openingCents: 30_000 }, '2026-12-01');
     if (!sav.ok) throw new Error('account');
     expect(r.createGoal({ kind: 'save', accountId: sav.id, name: 'Trip', targetCents: 100_000 }, '2026-12-23').ok).toBe(true);
@@ -337,7 +338,7 @@ describe('notifier: recap, badges, repeating entries', () => {
     const me = t.mk('me');
     t.subscribe(me, EP('me'));
     const r = createRepo(t.db, me);
-    r.setNotifySettings({ remindHour: null, budget: false, goals: true, recap: false, recurring: false });
+    r.setNotifySettings({ remindHour: null, budget: false, goals: true, recap: false, recurring: false, due: false });
     const sav = r.createAccount({ name: 'HYSA', kind: 'savings', openingCents: 50_000 }, '2026-12-01');
     if (!sav.ok) throw new Error('account');
     const g = r.createGoal({ kind: 'save', accountId: sav.id, name: 'Trip', targetCents: 50_000 }, '2026-12-22');
@@ -356,7 +357,7 @@ describe('notifier: recap, badges, repeating entries', () => {
     const me = t.mk('me');
     t.subscribe(me, EP('me'));
     const r = createRepo(t.db, me);
-    r.setNotifySettings({ remindHour: null, budget: false, goals: true, recap: false, recurring: false });
+    r.setNotifySettings({ remindHour: null, budget: false, goals: true, recap: false, recurring: false, due: false });
     const a = r.createAccount({ name: 'Trip fund', kind: 'savings', openingCents: 50_000 }, '2026-12-01');
     if (!a.ok) throw new Error('account');
     const trip = r.createGoal({ kind: 'save', accountId: a.id, name: 'Trip', targetCents: 50_000 }, '2026-12-22');
@@ -535,8 +536,8 @@ describe('notifier: weekly challenges and the year in review', () => {
     t.subscribe(off, EP('off'));
     const r = createRepo(t.db, me);
     const o = createRepo(t.db, off);
-    r.setNotifySettings({ remindHour: null, budget: false, goals: true, recap: false, recurring: false });
-    o.setNotifySettings({ remindHour: null, budget: false, goals: false, recap: false, recurring: false });
+    r.setNotifySettings({ remindHour: null, budget: false, goals: true, recap: false, recurring: false, due: false });
+    o.setNotifySettings({ remindHour: null, budget: false, goals: false, recap: false, recurring: false, due: false });
     const won = r.createChallenge({ kind: 'under_amount', categoryId: cat(r, 'Groceries'), target: 10_000 }, '2026-12-22');
     const lost = r.createChallenge({ kind: 'no_category', categoryId: cat(r, 'Eating out'), target: null }, '2026-12-22');
     const offWon = o.createChallenge({ kind: 'under_amount', categoryId: cat(o, 'Groceries'), target: 10_000 }, '2026-12-22');
@@ -568,7 +569,7 @@ describe('notifier: weekly challenges and the year in review', () => {
     const noRecap = t.mk('norecap');
     for (const id of [me, paris, empty, noRecap]) {
       t.subscribe(id, EP(String(id)));
-      createRepo(t.db, id).setNotifySettings({ remindHour: null, budget: false, goals: false, recap: id !== noRecap, recurring: false });
+      createRepo(t.db, id).setNotifySettings({ remindHour: null, budget: false, goals: false, recap: id !== noRecap, recurring: false, due: false });
     }
     for (const id of [me, paris, noRecap]) {
       const r = createRepo(t.db, id);
@@ -586,5 +587,211 @@ describe('notifier: weekly challenges and the year in review', () => {
     expect(noMoney(nyAt9)).toBe(true);
     expect(yearOnly(await t.tickAt('2027-01-01T20:00:00Z'))).toEqual([]);
     expect(yearOnly(await t.tickAt('2027-01-02T14:00:00Z'))).toEqual([]); // only on the 1st
+  });
+});
+
+describe('notifier: card and loan payments due', () => {
+  /** Everything but the payment reminder off. */
+  const onlyDue = (r: Repo, due = true): void =>
+    r.setNotifySettings({ remindHour: null, budget: false, goals: false, recap: false, recurring: false, due });
+  function debt(r: Repo, input: Partial<Parameters<Repo['createAccount']>[0]> = {}, today = '2026-12-01'): number {
+    const res = r.createAccount({ name: 'Visa', kind: 'card', openingCents: 30_000, aprBp: 0, dueDay: 24, ...input }, today);
+    if (!res.ok) throw new Error(`createAccount: ${res.error}`);
+    return res.id;
+  }
+  const bodies = (s: Sent[]) => s.map((m) => m.payload.body);
+
+  it('the day before and on the due day, at the morning hour, once each, no amounts', async () => {
+    const t = setup();
+    const me = t.mk('me'); // America/New_York: 08:00 = 13:00Z
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    onlyDue(r);
+    const visa = debt(r);
+    expect(await t.tickAt('2026-12-22T13:00:00Z')).toEqual([]); // two days before
+    expect(await t.tickAt('2026-12-23T12:55:00Z')).toEqual([]); // 07:55: not before the morning
+    const before = await t.tickAt('2026-12-23T13:00:00Z');
+    expect(before.map((s) => s.payload)).toEqual([
+      { title: 'Payment reminder', body: 'Payment due tomorrow: Visa', url: '/savings#debts', tag: `due-${visa}` },
+    ]);
+    expect(noMoney(before)).toBe(true);
+    expect(await t.tickAt('2026-12-23T13:05:00Z')).toEqual([]);
+    expect(await t.tickAt('2026-12-23T22:00:00Z')).toEqual([]);
+    const on = await t.tickAt('2026-12-24T13:00:00Z');
+    expect(on.map((s) => s.payload)).toEqual([
+      { title: 'Payment reminder', body: 'Payment due today: Visa', url: '/savings#debts', tag: `due-${visa}` },
+    ]);
+    expect(await t.tickAt('2026-12-24T18:00:00Z')).toEqual([]);
+    expect(await t.tickAt('2026-12-25T13:00:00Z')).toEqual([]); // the day after: nothing
+  });
+
+  it('once per due date even after a restart (deduped in notify_log)', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    onlyDue(createRepo(t.db, me));
+    debt(createRepo(t.db, me));
+    expect(bodies(await t.tickAt('2026-12-23T13:00:00Z'))).toEqual(['Payment due tomorrow: Visa']);
+    const sent: string[] = [];
+    const again = createNotifier({
+      db: t.db, config: CONFIG, now: () => new Date('2026-12-23T15:00:00Z'),
+      send: async (_s, p) => { sent.push(p.body); return 'ok'; },
+    });
+    await again.tick();
+    expect(sent).toEqual([]);
+    expect(t.db.prepare("SELECT key FROM notify_log WHERE key LIKE 'due:%'").pluck().all()).toEqual([
+      expect.stringMatching(/^due:\d+:2026-12-24:before$/),
+    ]);
+  });
+
+  it('nothing once a payment was made to it this month; still on the day if paid only last month', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    onlyDue(r);
+    const visa = debt(r, {}, '2026-11-01');
+    const loan = debt(r, { name: 'Car loan', kind: 'loan' }, '2026-11-01');
+    expect(r.recordPayment({ fromId: null, toId: visa, amountCents: 5_000, date: '2026-12-05' }, '2026-12-05').ok).toBe(true);
+    expect(r.recordPayment({ fromId: null, toId: loan, amountCents: 5_000, date: '2026-11-24' }, '2026-11-24').ok).toBe(true);
+    expect(bodies(await t.tickAt('2026-12-23T13:00:00Z'))).toEqual(['Payment due tomorrow: Car loan']);
+    // paid after the day-before reminder: no on-the-day one
+    expect(r.recordPayment({ fromId: null, toId: loan, amountCents: 5_000, date: '2026-12-23' }, '2026-12-23').ok).toBe(true);
+    expect(await t.tickAt('2026-12-24T13:00:00Z')).toEqual([]);
+  });
+
+  it('nothing with nothing owed, no due day, archived, or for someone else\'s card', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    const sam = t.mk('sam');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    onlyDue(r);
+    debt(r, { name: 'Paid off', openingCents: 0 });
+    debt(r, { name: 'No day', dueDay: null });
+    const old = debt(r, { name: 'Old card' });
+    expect(r.setAccountArchived(old, true)).toBe(true);
+    debt(createRepo(t.db, sam), { name: 'Sam card' }); // Sam has no device; never on mine
+    expect(await t.tickAt('2026-12-23T13:00:00Z')).toEqual([]);
+    expect(await t.tickAt('2026-12-24T13:00:00Z')).toEqual([]);
+  });
+
+  it('respects the choice; on by default for people who never chose', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    const other = t.mk('other');
+    t.subscribe(me, EP('me'));
+    t.subscribe(other, EP('other'));
+    onlyDue(createRepo(t.db, me), false);
+    debt(createRepo(t.db, me));
+    debt(createRepo(t.db, other));
+    const sent = await t.tickAt('2026-12-23T13:00:00Z');
+    expect(sent.filter((s) => s.payload.url === '/savings#debts').map((s) => s.endpoint)).toEqual([EP('other')]);
+  });
+
+  it('in the person\'s own time zone', async () => {
+    const t = setup();
+    const paris = t.mk('paris', 'Europe/Paris'); // 08:00 Paris = 07:00Z
+    t.subscribe(paris, EP('paris'));
+    const r = createRepo(t.db, paris);
+    onlyDue(r);
+    debt(r);
+    expect(await t.tickAt('2026-12-23T06:55:00Z')).toEqual([]);
+    expect(bodies(await t.tickAt('2026-12-23T07:00:00Z'))).toEqual(['Payment due tomorrow: Visa']);
+    // 08:00 on the 24th in Paris (still 02:00 in New York, where nothing would be sent yet)
+    expect(bodies(await t.tickAt('2026-12-24T07:00:00Z'))).toEqual(['Payment due today: Visa']);
+  });
+
+  it('a due day past the month\'s end falls on its last day (31 → Feb 28)', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    onlyDue(r);
+    debt(r, { dueDay: 31 }, '2027-01-01');
+    expect(await t.tickAt('2027-02-26T13:00:00Z')).toEqual([]);
+    expect(bodies(await t.tickAt('2027-02-27T13:00:00Z'))).toEqual(['Payment due tomorrow: Visa']);
+    expect(bodies(await t.tickAt('2027-02-28T13:00:00Z'))).toEqual(['Payment due today: Visa']);
+    expect(await t.tickAt('2027-03-01T13:00:00Z')).toEqual([]);
+  });
+
+  it('due on the 1st: a late payment for Dec 1 does not cover Jan 1, so the day before still reminds', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    onlyDue(r);
+    const visa = debt(r, { dueDay: 1 });
+    expect(r.recordPayment({ fromId: null, toId: visa, amountCents: 5_000, date: '2026-12-02' }, '2026-12-02').ok).toBe(true);
+    expect(bodies(await t.tickAt('2026-12-31T13:00:00Z'))).toEqual(['Payment due tomorrow: Visa']);
+  });
+
+  it('a payment since the due date before covers it, even in the month before (paid Dec 31 for Jan 1)', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    onlyDue(r);
+    const visa = debt(r, { dueDay: 1 }, '2026-11-15');
+    // Nov 30 covers Dec 1: nothing on Dec 1, and on Dec 31 the reminder is for Jan 1
+    expect(r.recordPayment({ fromId: null, toId: visa, amountCents: 5_000, date: '2026-11-30' }, '2026-11-30').ok).toBe(true);
+    expect(await t.tickAt('2026-12-01T13:00:00Z')).toEqual([]);
+    expect(bodies(await t.tickAt('2026-12-31T13:00:00Z'))).toEqual(['Payment due tomorrow: Visa']);
+    // paid the same day, after the day-before reminder: nothing on Jan 1
+    expect(r.recordPayment({ fromId: null, toId: visa, amountCents: 5_000, date: '2026-12-31' }, '2026-12-31').ok).toBe(true);
+    expect(await t.tickAt('2027-01-01T13:00:00Z')).toEqual([]);
+  });
+
+  it('paid early in the month before (Dec 30 for Jan 3): no reminder on Jan 2 or Jan 3', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    onlyDue(r);
+    const visa = debt(r, { dueDay: 3 }, '2026-12-01');
+    expect(r.recordPayment({ fromId: null, toId: visa, amountCents: 5_000, date: '2026-12-02' }, '2026-12-02').ok).toBe(true);
+    expect(r.recordPayment({ fromId: null, toId: visa, amountCents: 5_000, date: '2026-12-30' }, '2026-12-30').ok).toBe(true);
+    expect(await t.tickAt('2027-01-02T13:00:00Z')).toEqual([]);
+    expect(await t.tickAt('2027-01-03T13:00:00Z')).toEqual([]);
+  });
+
+  it('a payment scheduled after the due date does not stop the reminder', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    onlyDue(r);
+    const visa = debt(r);
+    expect(r.recordPayment({ fromId: null, toId: visa, amountCents: 5_000, date: '2026-12-28' }, '2026-12-20').ok).toBe(true);
+    expect(bodies(await t.tickAt('2026-12-23T13:00:00Z'))).toEqual(['Payment due tomorrow: Visa']);
+    expect(bodies(await t.tickAt('2026-12-24T13:00:00Z'))).toEqual(['Payment due today: Visa']);
+  });
+
+  it('nothing for a card paid down to nothing last month (no payment this month)', async () => {
+    const t = setup();
+    const me = t.mk('me');
+    t.subscribe(me, EP('me'));
+    const r = createRepo(t.db, me);
+    onlyDue(r);
+    const visa = debt(r, { openingCents: 30_000 }, '2026-10-01');
+    expect(r.recordPayment({ fromId: null, toId: visa, amountCents: 30_000, date: '2026-11-10' }, '2026-11-10').ok).toBe(true);
+    expect(await t.tickAt('2026-12-23T13:00:00Z')).toEqual([]);
+    expect(await t.tickAt('2026-12-24T13:00:00Z')).toEqual([]);
+  });
+});
+
+describe('migration 11', () => {
+  it('adds the payment reminder choice, on for choices saved before it', () => {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    migrate(db, loadMigrations().slice(0, 10));
+    db.prepare("INSERT INTO users (id, username, display_name, password_hash) VALUES (1, 'me', 'Me', 'h')").run();
+    db.prepare('INSERT INTO notify_settings (user_id, remind_hour, budget, recurring) VALUES (1, 7, 0, 1)').run();
+    migrate(db);
+    expect(db.pragma('user_version', { simple: true })).toBe(loadMigrations().length);
+    expect(db.prepare('SELECT remind_hour, budget, goals, recap, recurring, due FROM notify_settings').get())
+      .toEqual({ remind_hour: 7, budget: 0, goals: 1, recap: 1, recurring: 1, due: 1 });
+    expect(createRepo(db, 1).notifySettings()).toEqual({ remindHour: 7, budget: false, goals: true, recap: true, recurring: true, due: true });
+    expect(() => db.prepare('UPDATE notify_settings SET due = 2').run()).toThrow(/CHECK/);
   });
 });

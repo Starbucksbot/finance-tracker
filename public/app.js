@@ -93,6 +93,9 @@
   // A fresh sheet starts clean; one that comes back with messages keeps what was typed.
   document.addEventListener('htmx:afterSwap', (e) => {
     if (e.detail?.target?.id !== 'sheet-body') return;
+    // A save that answers "swap nothing" (HX-Reswap: none, e.g. a card paid from Home) closes
+    // the sheet through its HX-Trigger, which runs first: don't open it again here.
+    if (e.detail.xhr?.getResponseHeader?.('HX-Reswap') === 'none') return;
     const wasOpen = sheet()?.open;
     if (!wasOpen || (e.detail.xhr?.status || 200) < 400) sheetDirty = false; // "Save & add another"
     openSheet();
@@ -367,6 +370,12 @@
     if (pickCategory(form, fav.getAttribute('data-fav-cat'))) form.dataset.catPicked = '1';
     form.elements.amount.value = fav.getAttribute('data-fav-amount') || '';
     form.elements.note.value = fav.getAttribute('data-fav-note') || '';
+    // The card it's usually paid with, or Cash or debit ('' — also when that card isn't offered).
+    const card = form.querySelector('select[name="accountId"]');
+    if (card) {
+      const want = fav.getAttribute('data-fav-account') || '';
+      card.value = [...card.querySelectorAll('option')].some((o) => o.value === want) ? want : '';
+    }
     if (sheet()?.contains(form)) sheetDirty = true;
     for (const f of form.querySelectorAll('[data-fav-cat]')) f.classList.toggle('on', f === fav);
   });
@@ -413,6 +422,99 @@
         delete form.dataset.catPicked;
       }
     }
+  });
+
+  // ---- entry form: Today / Yesterday ----
+
+  // Two buttons beside the date set it to the person's today (body's data-today, in their own
+  // zone) or the day before. The one matching the date shows as picked, also after the date is
+  // picked by hand (a class, not aria-pressed: they set
+  // the date, they don't toggle; the date field says which day it is). They need this script, so they start hidden.
+  const dayShift = (btn) => {
+    const today = document.body?.getAttribute('data-today') || '';
+    return lib.shiftDay(today, Number(btn.getAttribute('data-date-shift')) || 0);
+  };
+  const dateOf = (form) => form?.querySelector('input[name="date"]') || null;
+  function syncDayChips(form) {
+    const date = dateOf(form);
+    if (!date) return;
+    for (const btn of form.querySelectorAll('[data-date-shift]')) {
+      const day = dayShift(btn);
+      btn.classList.toggle('on', day !== null && day === date.value);
+    }
+  }
+  function revealDayChips(root) {
+    if (!lib.shiftDay(document.body?.getAttribute('data-today') || '', 0)) return; // no day known
+    for (const box of root.querySelectorAll('[data-date-quick][hidden]')) {
+      box.hidden = false;
+      syncDayChips(box.closest('form'));
+    }
+  }
+  revealDayChips(document);
+  document.addEventListener('htmx:afterSwap', (e) => {
+    if (e.detail?.target?.querySelectorAll) revealDayChips(e.detail.target);
+  });
+  document.addEventListener('click', (e) => {
+    const btn = e.target instanceof Element ? e.target.closest('[data-date-shift]') : null;
+    const form = btn?.closest('form');
+    const date = dateOf(form);
+    const day = btn ? dayShift(btn) : null;
+    if (!form || !date || !day) return;
+    if (date.value !== day) {
+      date.value = day;
+      if (sheet()?.contains(form)) sheetDirty = true; // closing asks first, as after typing
+      else dirtyForms.add(form);
+    }
+    syncDayChips(form);
+  });
+  for (const type of ['input', 'change']) {
+    document.addEventListener(type, (e) => {
+      const input = e.target;
+      const form = input instanceof HTMLInputElement && input.name === 'date' ? input.closest('form') : null;
+      if (form?.querySelector('[data-date-shift]')) syncDayChips(form);
+    });
+  }
+
+  // ---- card / loan payment: Minimum / Planned / Full ----
+
+  // Buttons above the amount fill it with that amount (data-pay-fill); the one matching what's in
+  // the field shows as picked (class 'on'), also after typing. They need this script, so they start hidden.
+  const payAmountOf = (form) => form?.querySelector('input[name="amount"]') || null;
+  function syncPayChips(form) {
+    const amount = payAmountOf(form);
+    if (!amount) return;
+    const typed = lib.amountCents(amount.value);
+    for (const btn of form.querySelectorAll('[data-pay-fill]')) {
+      btn.classList.toggle('on', typed !== null && typed === Number(btn.getAttribute('data-pay-cents')));
+    }
+  }
+  function revealPayChips(root) {
+    for (const box of root.querySelectorAll('[data-pay-quick][hidden]')) {
+      box.hidden = false;
+      syncPayChips(box.closest('form'));
+    }
+  }
+  revealPayChips(document);
+  document.addEventListener('htmx:afterSwap', (e) => {
+    if (e.detail?.target?.querySelectorAll) revealPayChips(e.detail.target);
+  });
+  document.addEventListener('click', (e) => {
+    const btn = e.target instanceof Element ? e.target.closest('[data-pay-fill]') : null;
+    const form = btn?.closest('form');
+    const amount = payAmountOf(form);
+    if (!form || !amount) return;
+    const fill = btn.getAttribute('data-pay-fill') || '';
+    if (amount.value !== fill) {
+      amount.value = fill;
+      if (sheet()?.contains(form)) sheetDirty = true; // closing asks first, as after typing
+      else dirtyForms.add(form);
+    }
+    syncPayChips(form);
+  });
+  document.addEventListener('input', (e) => {
+    const input = e.target;
+    const form = input instanceof HTMLInputElement && input.name === 'amount' ? input.closest('form') : null;
+    if (form?.querySelector('[data-pay-fill]')) syncPayChips(form);
   });
 
   // ---- entry form: split across categories ----
@@ -856,6 +958,20 @@
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
     await postJson('/push/subscribe', csrf, sub.toJSON());
     return sub;
+  }
+
+  // Every signed-in page registers the service worker (same file and scope as push uses), so a
+  // page that can't load shows the app's offline page instead of the browser's error. A newer
+  // sw.js is picked up on its own: the browser re-checks it (served no-cache) on page loads.
+  if (
+    'serviceWorker' in navigator &&
+    window.isSecureContext &&
+    document.body &&
+    document.body.hasAttribute('data-push-sync')
+  ) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+      // no worker: the browser shows its own offline page
+    });
   }
 
   // On any signed-in page: make sure the server has this phone's current subscription. Checked

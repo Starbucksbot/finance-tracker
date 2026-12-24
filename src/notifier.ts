@@ -7,17 +7,19 @@
 //   - budget alert when a category first reaches 80 % / 100 % of this month's limit;
 //   - newly earned goal / shared-goal milestones, streak badges and weekly challenges won;
 //   - "your recap is ready" on the 1st from 09:00, and "your year in review is ready" on Jan 1;
-//   - (opt-in) a digest of the repeating entries posted today.
+//   - (opt-in) a digest of the repeating entries posted today;
+//   - a card or loan payment due tomorrow / today, while nothing was paid to it that month.
 // Nothing found by the tick buzzes the phone overnight: budget alerts, milestones and the digest
 // wait until WAKE_HOUR local (repeating entries and interest are posted just after midnight).
 // A push that reached no device because every one failed is tried again on the next tick.
 // Lock-screen text never shows balances or amounts, except the person's own opt-in digest.
 import type { Db } from './db/index.js';
-import { createNotifyRepo, createRepo, type NotifyPerson, type NotifyRepo, type PushTarget, type Repo } from './db/repo.js';
+import { createNotifyRepo, createRepo, isDebt, type NotifyPerson, type NotifyRepo, type PushTarget, type Repo } from './db/repo.js';
 import { IMPORT_TTL_MS } from './routes/import.js';
 import { badgeInfo, milestoneOf, streakInfo } from './habits.js';
 import { formatCents } from './money.js';
-import { hourIn, monthName, prevMonth, shiftDay, sqlTime, todayIn } from './months.js';
+import { dueState } from './plan.js';
+import { hourIn, monthName, monthStart, prevMonth, shiftDay, sqlTime, todayIn } from './months.js';
 import { runRecurring } from './recurring.js';
 import {
   generateVapidKeys,
@@ -252,12 +254,52 @@ export function createNotifier(opts: NotifierOptions): Notifier {
     ];
   }
 
+  /**
+   * "Payment due tomorrow: Visa" the day before a card's or loan's due day, and "Payment due
+   * today: Visa" on it, for the person's own open cards and loans that have a due day and
+   * something owed, while no payment covers that due date (dueState in plan.ts: a payment since
+   * the due date before it, up to today; the rule the rows and the Bills calendar use). A due day
+   * past the month's length falls on its last day. One push per account per due date per kind;
+   * no amounts.
+   */
+  function dueMessages(repo: Repo, today: string): Message[] {
+    const tomorrow = shiftDay(today, 1);
+    // Same rule as the rows (dueState): a payment since the due date before counts, scheduled
+    // ones (dated after today) don't yet.
+    const dates = new Map<number, string[]>();
+    for (const p of repo.debtPaymentsBetween(monthStart(prevMonth(today.slice(0, 7))), today)) {
+      dates.set(p.accountId, [...(dates.get(p.accountId) ?? []), p.date]);
+    }
+    const out: Message[] = [];
+    for (const a of repo.listAccounts(today)) {
+      if (!isDebt(a.kind) || a.dueDay === null || a.balanceCents <= 0) continue;
+      const st = dueState(today, a.dueDay, dates.get(a.id) ?? [], a.addedOn);
+      // Passed unpaid: this month's is late (the row says so); next month's can still be tomorrow.
+      const unpaid = st.passed ? st.next : st.paid ? null : st.due;
+      for (const [date, when] of [[today, 'today'], [tomorrow, 'tomorrow']] as const) {
+        if (date !== unpaid) continue;
+        out.push({
+          key: `due:${a.id}:${date}:${when === 'today' ? 'on' : 'before'}`,
+          ttl: 12 * HOUR_S,
+          payload: {
+            title: 'Payment reminder',
+            body: `Payment due ${when}: ${a.name}`,
+            url: '/savings#debts',
+            tag: tagOf(`due-${a.id}`),
+          },
+        });
+      }
+    }
+    return out;
+  }
+
   function messagesFor(p: NotifyPerson, repo: Repo, today: string, hour: number): Message[] {
     const s = p.settings;
     const out: Message[] = [];
     const awake = hour >= WAKE_HOUR;
     if (s.budget && awake) out.push(...budgetMessages(repo, today));
     if (s.goals && awake) out.push(...badgeMessages(repo, today));
+    if (s.due && awake) out.push(...dueMessages(repo, today));
     if (s.recap && today.endsWith('-01') && hour >= RECAP_HOUR) {
       const month = prevMonth(today.slice(0, 7));
       if (repo.countEntriesBetween(month, month) > 0) {

@@ -231,6 +231,21 @@ describe('the sheet closes only on purpose', () => {
   });
 });
 
+describe('a save that swaps nothing', () => {
+  it('closes the sheet and does not open it again (a card paid from Home)', () => {
+    const p = sheetPage();
+    const body = p.dlg.querySelector('#sheet-body');
+    p.doc.dispatch('input', { target: p.amount });
+    p.doc.dispatch('closeSheet', {});
+    expect(p.dlg.open).toBe(false);
+    p.doc.dispatch('htmx:afterSwap', { detail: { target: body, xhr: { status: 200, getResponseHeader: (h: string) => (h === 'HX-Reswap' ? 'none' : null) } } });
+    expect(p.dlg.open).toBe(false);
+    // a normal answer still opens it
+    p.doc.dispatch('htmx:afterSwap', { detail: { target: body, xhr: { status: 200, getResponseHeader: () => null } } });
+    expect(p.dlg.open).toBe(true);
+  });
+});
+
 describe('failures are never silent, and what was typed stays', () => {
   // in htmx:beforeSwap, detail.elt is the swap target (here the list behind the sheet)
   const target = (p: Page): FakeEl => p.doc.querySelector('main')!;

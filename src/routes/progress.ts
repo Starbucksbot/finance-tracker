@@ -22,9 +22,10 @@ import {
   type Streak,
 } from '../habits.js';
 import { parseAmount } from '../money.js';
-import { lastDayOf, monthLabel, monthName, nextMonth, prevMonth, shiftDay, shortDate, todayIn, type Month } from '../months.js';
+import { lastDayOf, monthLabel, monthName, monthStart, nextMonth, prevMonth, shiftDay, shortDate, todayIn, type Month } from '../months.js';
 import { isHtmx, notFound, renderSheet, safeBack, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
 import { body, str, type FieldErrors } from './form.js';
+import { categorySearchHref } from './search.js';
 
 /** The month a badge code is about ('under-budget-2026-11' → '2026-11'), or null. */
 const periodOf = (code: string): Month | null => /-(\d{4}-\d{2})$/.exec(code)?.[1] ?? null;
@@ -309,7 +310,8 @@ export function progressRouter(ctx: RouteCtx, board: StreakBoardRepo): Router {
       savedCents,
       prevSpentCents,
       ...recapMath({ incomeCents: totals.incomeCents, spentCents: totals.spentCents, savedCents, prevSpentCents }),
-      biggest: repo.spendingByCategory(month)[0] ?? null,
+      biggest: repo.spendingByCategory(month).slice(0, 1)
+        .map((b) => ({ ...b, href: categorySearchHref(b.categoryId, monthStart(month), lastDayOf(month), 'recap') }))[0] ?? null,
       noSpendDays: countNoSpend(month, spent, new Set(activity), lastDayOf(month)),
       longestStreak: longestInMonth(activity, month, today),
       badges: repo.listBadges()

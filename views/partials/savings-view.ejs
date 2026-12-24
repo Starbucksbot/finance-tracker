@@ -115,10 +115,11 @@
     </div>
     <ul class="blist">
       <% debts.forEach(function (d) { %>
-        <li>
-          <a class="bitem debt <%= d.colorClass %>" href="/savings/debts/<%= d.id %>" hx-get="/savings/debts/<%= d.id %>" hx-target="#sheet-body">
+        <li class="debt-li">
+          <a class="bitem debt <%= d.colorClass %><%= d.owedCents > 0 ? ' has-pay' : '' %>" href="/savings/debts/<%= d.id %>" hx-get="/savings/debts/<%= d.id %>" hx-target="#sheet-body">
             <div class="btop"><span class="dot" aria-hidden="true"></span><strong><%= d.name %></strong><b class="amt"><%= money(d.owedCents) %></b></div>
-            <p class="hint"><%= d.kind === 'card' ? 'Card' : 'Loan' %> · <%= d.rateText %><% if (d.minCents) { %> · minimum <%= money(d.minCents) %><% } %><% if (d.dueText) { %> · <%= d.dueText.toLowerCase() %><% } %></p>
+            <p class="hint"><%= d.kind === 'card' ? 'Card' : 'Loan' %> · <%= d.rateText %><% if (d.minCents) { %> · minimum <%= money(d.minCents) %><% } %></p>
+            <% if (d.statusText) { %><p class="debt-status<%= d.statusTone ? ' t-' + d.statusTone : '' %>"><%= d.statusText %></p><% } %>
             <% if (d.paidPct !== null) { %>
               <progress class="prog" max="100" value="<%= d.paidPct %>"><%= d.paidPct %>%</progress>
               <div class="bstat"><span><%= d.paidPct %>% paid off since you added it</span></div>
@@ -129,6 +130,10 @@
               <p class="hint">Goal: <%= d.goal.byMonth ? 'paid off by ' + shortMonth(d.goal.byMonth) : 'pay it off' %><% if (st === 'on_track') { %> · <span class="t-ok">On track</span><% } else if (st === 'behind') { %> · <span class="t-warn">Behind</span><% } else if (st === 'done') { %> · <span class="t-ok">Done</span><% } %></p>
             <% } %>
           </a>
+          <%# Beside the row, not in it (a link can't hold a link): straight to the payment form. %>
+          <% if (d.owedCents > 0) { %>
+            <a class="btn btn-secondary debt-pay" href="/savings/debts/<%= d.id %>/pay" hx-get="/savings/debts/<%= d.id %>/pay" hx-target="#sheet-body" aria-label="Pay <%= d.name %>">Pay</a>
+          <% } %>
         </li>
       <% }); %>
     </ul>

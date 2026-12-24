@@ -235,7 +235,7 @@ describe('/sw.js', () => {
     expect(res.headers['cache-control']).toBe('no-cache');
     expect(res.headers['content-type']).toMatch(/^text\/javascript/);
     expect(res.text).toContain("addEventListener('push'");
-    expect(res.text).not.toContain("addEventListener('fetch'");
+    // the only fetch handler is the offline page's (tests/offline.test.ts)
     expect(res.text).toContain("addEventListener('pushsubscriptionchange'");
   });
 
@@ -306,6 +306,8 @@ describe('settings → notifications', () => {
     expect(checked(page, 'goals')).toBe(true);
     expect(checked(page, 'recap')).toBe(true);
     expect(checked(page, 'recurring')).toBe(false);
+    expect(checked(page, 'due')).toBe(true);
+    expect(page).toContain('Card and loan payments');
     expect(page).toMatch(/<option value="20" selected>8 PM<\/option>/);
   });
 
@@ -314,16 +316,17 @@ describe('settings → notifications', () => {
     const res = await t.me.post('/settings/notifications', { remind: '1', remindHour: '7', recurring: '1' });
     expect(res.status).toBe(303);
     expect(res.headers['location']).toBe('/settings?saved=notify#notifications');
-    expect(createRepo(t.db, t.userId).notifySettings()).toEqual({ remindHour: 7, budget: false, goals: false, recap: false, recurring: true });
+    expect(createRepo(t.db, t.userId).notifySettings()).toEqual({ remindHour: 7, budget: false, goals: false, recap: false, recurring: true, due: false });
     expect(createRepo(t.db, t.samId).notifySettings()).toEqual(DEFAULT_NOTIFY);
     const page = (await t.me.get('/settings?saved=notify')).text;
     expect(page).toMatch(/<option value="7" selected>7 AM<\/option>/);
     expect(checked(page, 'recurring')).toBe(true);
     expect(checked(page, 'budget')).toBe(false);
+    expect(checked(page, 'due')).toBe(false);
 
     // reminder off keeps no hour
-    await t.me.post('/settings/notifications', { remindHour: '7', budget: '1' });
-    expect(createRepo(t.db, t.userId).notifySettings()).toMatchObject({ remindHour: null, budget: true });
+    await t.me.post('/settings/notifications', { remindHour: '7', budget: '1', due: '1' });
+    expect(createRepo(t.db, t.userId).notifySettings()).toMatchObject({ remindHour: null, budget: true, due: true });
     expect(checked((await t.me.get('/settings')).text, 'remind')).toBe(false);
   });
 
@@ -336,6 +339,7 @@ describe('settings → notifications', () => {
       { remind: '1' },
       { remind: 'yes', remindHour: '8' },
       { remindHour: '8', budget: 'on' },
+      { remindHour: '8', due: 'on' },
     ];
     for (const body of bodies) {
       const res = await t.me.post('/settings/notifications', body);

@@ -44,6 +44,7 @@ body:has(dialog[open]) { overflow: hidden; }
 }
 
 h1 { font-size: 28px; line-height: 1.2; font-weight: 600; margin: 0 0 8px; }
+.search-title { overflow-wrap: anywhere; }
 .muted { color: var(--muted); margin: 0; }
 
 .auth, .page {
@@ -137,6 +138,8 @@ input, textarea, select { font: inherit; font-size: 16px; color: var(--text); }
 .btn-link { background: transparent; color: var(--muted); font-weight: 500; margin-top: 12px; }
 
 .fineprint { margin: 22px 0 0; text-align: center; font-size: 14px; color: #7a7a7a; }
+/* offline.html (served by sw.js when a page can't load) */
+.offline-retry { margin-top: 28px; }
 
 
 /* ---------- tab bar ---------- */
@@ -305,6 +308,10 @@ input[type='date'] { -webkit-appearance: none; appearance: none; text-align: lef
 .lrow span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lrow em { font-style: normal; color: var(--muted); font-size: 14px; }
 .lrow b { font-weight: 500; min-width: 4.5em; text-align: right; }
+/* Tap a category row (Home, Year) to see its entries: the whole row is one link, 44 px+ tall. */
+.legend li:has(> .lhit) { padding: 0; }
+.lhit { display: block; padding: 8px 0 10px; min-height: 44px; color: inherit; text-decoration: none; }
+.lrow .chev { width: 16px; height: 16px; flex: none; margin-left: -4px; }
 
 /* Bars drawn by the browser: <progress> needs no script and no inline style (CSP). */
 progress.share {
@@ -340,6 +347,9 @@ progress.share::-moz-progress-bar { border-radius: 3px; background: var(--cat, #
 .btop { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .btop strong { flex: 1; min-width: 0; font-weight: 500; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btop .dot { width: 12px; height: 12px; border-radius: 4px; flex: none; background: var(--cat, #7f77dd); }
+/* The budget's name links to its entries; the limit button stays a separate control beside it. */
+.blink { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 44px; color: inherit; text-decoration: none; }
+.blink .chev { width: 16px; height: 16px; flex: none; margin-left: -4px; }
 .limit-btn, .set-btn {
   display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 14px;
   border-radius: 12px; text-decoration: none; font-size: 16px;
@@ -432,6 +442,7 @@ button, [role='button'] {
   .icon-btn:hover { color: var(--text); }
   .btn-danger:hover { background: #4a2b2f; }
   .row:hover .row-text strong { text-decoration: underline; }
+  .lhit:hover .lrow span, .blink:hover strong, .recap-link a:hover strong { text-decoration: underline; }
   .tabbar a:hover { color: #c8c8c8; }
 }
 
@@ -455,6 +466,20 @@ button, [role='button'] {
 .row.hist { min-height: 56px; }
 a.bitem { display: block; color: inherit; text-decoration: none; }
 a.bitem:active { opacity: 0.8; }
+/* Cards & loans on the Money tab: this month's payment status, and Pay at the card's bottom right
+   (a sibling of the row's link, laid over the room the row keeps free for it). */
+.debt-status { margin: 6px 0 0; font-size: 15px; color: var(--muted); }
+.debt-status.t-ok { color: var(--income); }
+.debt-status.t-warn { color: var(--warning); }
+.debt-li { position: relative; }
+.bitem.debt.has-pay { padding-bottom: 68px; }
+.btn.debt-pay {
+  position: absolute; right: 14px; bottom: 12px; width: auto; min-height: 44px; margin: 0; padding: 0 22px;
+  display: grid; place-items: center; text-decoration: none; font-size: 16px;
+}
+/* Minimum / Planned / Full above a payment's amount (shown by app.js). */
+.pay-quick { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 12px; }
+.pay-quick[hidden] { display: none; }
 .goal .btop span { font-size: 14px; }
 .page .add-goal { display: grid; place-items: center; margin-top: 12px; text-decoration: none; }
 .page .blist + .add-goal { margin-top: 14px; }
@@ -520,7 +545,7 @@ a.bitem:active { opacity: 0.8; }
 @media (prefers-reduced-motion: reduce) {
   .toast-msg { animation: toast-fade 1ms linear 10s forwards; }
   .toast-msg.toast-stay { animation: none; }
-  .fav:active { transform: none; }
+  .fav:active, .day-chip:active { transform: none; }
 }
 @keyframes toast-fade { to { opacity: 0; visibility: hidden; } }
 
@@ -581,6 +606,10 @@ a.bitem:active { opacity: 0.8; }
 .recap-list small { display: block; font-size: 14px; color: var(--muted); }
 .recap-list strong { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
 .recap-list span { margin-left: 6px; color: var(--muted); font-size: 15px; }
+.recap-list li.recap-link { padding: 0; }
+.recap-link a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 12px 14px; color: inherit; text-decoration: none; }
+.recap-list .recap-text { flex: 1; min-width: 0; margin: 0; color: inherit; font-size: inherit; }
+.search-for { margin: -6px 0 12px; font-size: 15px; }
 
 @media (prefers-reduced-motion: reduce) {
   .celebrate, .celebrate-icon { animation: none; }
@@ -732,6 +761,42 @@ a.chal:active { opacity: 0.7; }
 .debt progress.prog { margin-top: 10px; }
 .debt-sum .due { color: var(--muted); }
 .paid-with { margin-top: 4px; }
+
+/* Entry form: Today / Yesterday beside the date (they wrap under it on a narrow phone). */
+.date-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.date-row .field { flex: 1 1 150px; width: auto; min-width: 0; }
+.date-quick { display: flex; gap: 8px; flex: none; }
+.date-quick[hidden] { display: none; }
+.day-chip {
+  min-height: 44px; padding: 0 14px; border: 1.5px solid transparent; border-radius: 22px;
+  background: var(--surface-2); color: var(--text); font: inherit; font-size: 16px; cursor: pointer;
+}
+.day-chip.on { border-color: var(--accent); background: #2b2946; }
+.day-chip:active { transform: scale(0.97); }
+.day-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Entry form: Save stays in view at the bottom of the scrolling sheet, over a short fade. It's in
+   the flow, so scrolled to the end it sits below the last field instead of over it. Fields
+   brought into view (focus, keyboard) stop above it. */
+.sheet-foot {
+  position: sticky; bottom: 0; z-index: 2;
+  margin: 4px -20px 0; padding: 18px 20px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(transparent, var(--surface) 18px);
+}
+.sheet-form .sheet-foot .btn:first-child { margin-top: 0; }
+dialog.sheet:has(.sheet-foot) { scroll-padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px)); }
+/* The form as a page of its own: above the tab bar, on the page's background. */
+.sheet-page .sheet-foot {
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px)); margin: 4px -22px 0; padding: 18px 22px 10px;
+  background: linear-gradient(transparent, var(--bg) 18px);
+}
+html:has(.sheet-page .sheet-foot) { scroll-padding-bottom: calc(154px + env(safe-area-inset-bottom, 0px)); }
+/* A short screen (the keyboard is up: the viewport resizes with it) keeps every pixel for the
+   fields: Save goes back into the flow, at the end of the form. */
+@media (max-height: 520px) {
+  .sheet-foot, .sheet-page .sheet-foot { position: static; background: none; }
+  dialog.sheet:has(.sheet-foot), html:has(.sheet-page .sheet-foot) { scroll-padding-bottom: 0; }
+}
 .sheet-form:has(input[name='type'][value='income']:checked) .paid-with { display: none; }
 
 /* ---------- requests on their way, and ones that failed ---------- */

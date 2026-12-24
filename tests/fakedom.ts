@@ -38,6 +38,9 @@ export class FakeEl {
     else this.attrs.delete(n);
     return on;
   }
+  get name(): string {
+    return this.getAttribute('name') ?? '';
+  }
   get id(): string {
     return this.getAttribute('id') ?? '';
   }
@@ -245,7 +248,12 @@ export class FakeDocument {
   }
 }
 
-export class FakeForm extends FakeEl {}
+export class FakeForm extends FakeEl {
+  /** form.elements.<name>: the first control with that name. */
+  get elements(): Record<string, FakeEl | undefined> {
+    return new Proxy({}, { get: (_t, n) => this.querySelector(`[name="${String(n)}"]`) ?? undefined });
+  }
+}
 export class FakeInput extends FakeEl {}
 const makeEl = (tag: string): FakeEl => (tag === 'form' ? new FakeForm(tag) : tag === 'input' ? new FakeInput(tag) : new FakeEl(tag));
 

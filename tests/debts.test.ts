@@ -198,7 +198,8 @@ describe('Money tab: cards & loans (routes)', () => {
     expect(html).toContain('$11,052.95'); // owed in total
     expect(html).toMatch(/Paid off in \d+ months \([A-Z][a-z]{2} 20\d\d\) at \$345\.00 a month\./);
     expect(html).toContain('6.40% APR');
-    expect(html).toContain('due on the 20th');
+    expect(html).toContain('<p class="debt-status">Due in 3 days</p>'); // the 20th, from the 17th
+    expect(html).toContain('<p class="debt-status">Due on the 28th</p>');
     expect(html).toContain('minimum $35.00');
     const loan = h.repo.getAccount(idOf(h.repo, 'Car loan'), TODAY)!;
     expect(loan).toMatchObject({ kind: 'loan', openingCents: 981_240, aprBp: 640, planCents: 34_500, minCents: null, dueDay: 20, color: '#5AA9E6' });
@@ -466,6 +467,16 @@ describe('Bills calendar and Coming up: card and loan payments', () => {
     expect(feb).toContain('$100.00');
     // the missed one isn't shown as due in the past either
     expect((await h.me.get('/bills?month=2026-12')).text).not.toContain('Visa payment');
+  });
+
+  it('paid early in the month before (Dec 30 for Jan 3): January\'s is not shown as still due', async () => {
+    const h = await app('2026-12-31T12:00:00Z');
+    const visa = acct(h.repo, { name: 'Visa', kind: 'card', openingCents: 50_000, planCents: 10_000, dueDay: 3 }, '2026-11-01');
+    h.repo.recordPayment({ fromId: null, toId: visa, amountCents: 10_000, date: '2026-12-02' }, '2026-12-02');
+    h.repo.recordPayment({ fromId: null, toId: visa, amountCents: 10_000, date: '2026-12-30' }, '2026-12-30');
+    expect((await h.me.get('/bills?month=2027-01')).text).not.toContain('Visa payment');
+    expect((await h.me.get('/bills?month=2027-02')).text).toContain('Visa payment');
+    expect((await h.me.get('/savings')).text).toContain('<p class="debt-status t-ok">Next payment made</p>');
   });
 
   it('Home "Coming up" includes a payment due this week, without a plus sign', async () => {

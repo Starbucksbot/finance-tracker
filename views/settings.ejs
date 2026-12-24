@@ -114,6 +114,10 @@
           <span><strong>Goals and badges</strong><small>Savings milestones, shared goals, streaks and challenges won</small></span>
         </label>
         <label class="check">
+          <input type="checkbox" name="due" value="1"<%= notify.due ? ' checked' : '' %>>
+          <span><strong>Card and loan payments</strong><small>The day before a payment is due, and on the day if it's still not paid</small></span>
+        </label>
+        <label class="check">
           <input type="checkbox" name="recap" value="1"<%= notify.recap ? ' checked' : '' %>>
           <span><strong>Monthly recap</strong><small>On the 1st, when last month's recap is ready (and on Jan 1, your year in review)</small></span>
         </label>

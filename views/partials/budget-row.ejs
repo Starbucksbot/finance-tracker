@@ -1,8 +1,8 @@
 <% const typedValue = locals.typed !== undefined ? typed : r.plainLimit; %>
 <li class="bitem" id="budget-<%= r.categoryId %>">
   <div class="btop">
-    <i class="dot cat-<%= r.categoryId %>" aria-hidden="true"></i>
-    <strong><%= r.name %></strong>
+    <%# The name opens this category's entries for the month; the limit button beside it is separate. %>
+    <a class="blink" href="<%= r.href %>"><i class="dot cat-<%= r.categoryId %>" aria-hidden="true"></i><strong><%= r.name %></strong><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
     <% if (!editing) { %>
       <% if (r.limitCents !== null) { %>
         <a class="limit-btn" href="/budgets?month=<%= month %>&edit=<%= r.categoryId %>"
@@ -48,6 +48,7 @@
                 aria-label="<%= r.name %>: <%= r.usedPct %>% of the limit used"></progress>
     <% } %>
     <div class="bstat"><b class="t-<%= r.tone %>"><%= r.label %></b><span><%= r.side %></span></div>
+    <% if (r.toComeLine) { %><p class="bhint"><%= r.toComeLine %></p><p class="bhint"><%= r.everydayLine %></p><% } %>
     <% if (r.carryLine) { %><p class="bhint"><%= r.carryLine %></p><% } %>
     <% if (r.fromHint) { %><p class="bhint"><%= r.fromHint %></p><% } %>
   <% } %>

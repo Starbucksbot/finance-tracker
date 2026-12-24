@@ -3,6 +3,7 @@ import { badgeInfo, latestReviewYear, longestBetween, noSpendInYear, reviewYearO
 import { monthName, shortDate } from '../months.js';
 import type { RouteCtx } from './ctx.js';
 import { yearKey } from './progress.js';
+import { categorySearchHref } from './search.js';
 
 /** The year a badge code is about ('under-budget-2026-11' → '2026'), else the year it was earned. */
 const yearOfBadge = (code: string, earnedOn: string): string => /-(\d{4})-\d{2}$/.exec(code)?.[1] ?? earnedOn.slice(0, 4);
@@ -41,7 +42,7 @@ export function yearRouter(ctx: RouteCtx): Router {
       ...math,
       bestTitle: math.best ? monthName(math.best.month) : '',
       toughestTitle: math.toughest ? monthName(math.toughest.month) : '',
-      top: top.map((t) => ({ ...t, bar: t.cents > 0 ? Math.max(1, Math.round((t.cents / topMax) * 100)) : 0 })),
+      top: top.map((t) => ({ ...t, href: categorySearchHref(t.categoryId, first, yearEnd, 'year'), bar: t.cents > 0 ? Math.max(1, Math.round((t.cents / topMax) * 100)) : 0 })),
       biggest: biggest ? { ...biggest, when: shortDate(biggest.date) } : null,
       longestStreak: longestBetween(activity, first, yearEnd, today),
       noSpendDays: noSpendInYear(year, spent, new Set(activity), until),

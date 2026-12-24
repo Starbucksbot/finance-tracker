@@ -51,6 +51,7 @@ const notifySchema = z.object({
   goals: checkbox,
   recap: checkbox,
   recurring: checkbox,
+  due: checkbox,
 });
 
 const streakSchema = z.object({ share: checkbox });
@@ -173,6 +174,7 @@ export function settingsRouter({ authRepo, repo, config, log, household }: Deps)
       goals: d.goals === '1',
       recap: d.recap === '1',
       recurring: d.recurring === '1',
+      due: d.due === '1',
     });
     log(`notification settings changed user=${user.username}`);
     res.redirect(303, '/settings?saved=notify#notifications');

@@ -257,7 +257,7 @@ describe('Home heads up, cards & loans, savings', () => {
     expect(html).toContain('<h2 id="h-debts" class="home-h">Cards &amp; loans</h2>');
     expect(html).toContain('$10,200.00 owed');
     expect(html).toMatch(/Visa<\/span><b>\$1,200\.00<\/b>/);
-    expect(html).toContain('Due on the 20th');
+    expect(html).toContain('<span class="t-warn">Due date passed</span>'); // the 20th, nothing paid this month
     expect(html).toMatch(/Car loan<\/span><b>\$9,000\.00<\/b>/);
     expect(html).not.toContain('Sam card');
     expect(html).toContain('<h2 id="h-save" class="home-h">Savings</h2>');

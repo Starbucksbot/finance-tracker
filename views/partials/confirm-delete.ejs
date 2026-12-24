@@ -1,12 +1,12 @@
 <%# Asks before something that can't be undone. Locals: title, note, action, target (the view htmx
-    swaps after), button, keepHref (back to the sheet it came from). %>
+    swaps after; `swap`, default outerHTML), button, keepHref (back to the sheet it came from). %>
 <div class="sheet-head">
   <h2><%= title %></h2>
   <a class="icon-btn" href="<%= keepHref %>" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
 </div>
 <p class="note"><%= note %> This can't be undone.</p>
 <form method="post" action="<%= action %>" hx-post="<%= action %>"
-      hx-target="<%= target %>" hx-swap="outerHTML" class="sheet-form tight">
+      hx-target="<%= target %>" hx-swap="<%= locals.swap || 'outerHTML' %>" class="sheet-form tight">
   <input type="hidden" name="_csrf" value="<%= csrf %>">
   <button type="submit" class="btn btn-danger"><%= button %></button>
   <a class="btn btn-secondary sheet-link" href="<%= keepHref %>" hx-get="<%= keepHref %>" hx-target="#sheet-body">Keep it</a>

@@ -70,7 +70,8 @@ const snapshot = (db: Database.Database) => ({
   household_goals: db.prepare('SELECT * FROM household_goals').all(),
   household_members: db.prepare('SELECT * FROM household_members ORDER BY user_id').all(),
   push_subscriptions: db.prepare('SELECT * FROM push_subscriptions').all(),
-  notify_settings: db.prepare('SELECT * FROM notify_settings').all(),
+  // (migration 11 adds due, 1 for choices saved before it)
+  notify_settings: db.prepare('SELECT user_id, remind_hour, budget, goals, recap, recurring FROM notify_settings').all(),
   notify_log: db.prepare('SELECT * FROM notify_log').all(),
   server_keys: db.prepare('SELECT * FROM server_keys').all(),
   sessions: db.prepare('SELECT * FROM sessions').all(),

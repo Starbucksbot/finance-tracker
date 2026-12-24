@@ -1,5 +1,7 @@
-// Service worker: shows push notifications and opens the app when one is tapped.
-// No fetch handler and no caching: the app always loads from the server.
+// Service worker: shows push notifications and opens the app when one is tapped, and shows a
+// static "You're offline" page (offline.html) instead of the browser's error when a page can't
+// load. Pages always come from the server: nothing the server sends is ever put in a cache.
+// Only the offline page and the few static files it needs are cached, once, at install.
 
 (() => {
   'use strict';
@@ -20,12 +22,55 @@
     }
   }
 
-  self.addEventListener('install', () => {
+  // Bump the version when offline.html, offline.js or what they need changes: the new worker
+  // caches the new copies and activate deletes the old cache.
+  const CACHE = 'money-offline-v1';
+  const OFFLINE = '/offline.html';
+  // No personal data in any of these (static files anyone can load without signing in).
+  const OFFLINE_FILES = [OFFLINE, '/offline.js', '/app.css', '/favicon.svg', ICON];
+
+  self.addEventListener('install', (event) => {
     self.skipWaiting();
+    event.waitUntil(
+      (async () => {
+        const cache = await caches.open(CACHE);
+        // 'reload': fresh copies from the server, not the browser's HTTP cache
+        await cache.addAll(OFFLINE_FILES.map((path) => new Request(path, { cache: 'reload' })));
+      })(),
+    );
   });
 
   self.addEventListener('activate', (event) => {
-    event.waitUntil(self.clients.claim());
+    event.waitUntil(
+      (async () => {
+        const names = await caches.keys();
+        await Promise.all(names.filter((name) => name !== CACHE).map((name) => caches.delete(name)));
+        await self.clients.claim();
+      })(),
+    );
+  });
+
+  async function fromCache(path) {
+    const cache = await caches.open(CACHE);
+    return cache.match(path);
+  }
+
+  // Page loads only: straight to the network; when that fails (no connection), the cached
+  // offline page. The offline page's own files (CSS, script, icon) are read back from the same
+  // cache when the network fails. Every other request — data, htmx, JSON, POSTs — is left to
+  // the browser untouched, and nothing is ever written to the cache here.
+  self.addEventListener('fetch', (event) => {
+    const req = event.request;
+    if (req.method !== 'GET') return;
+    if (req.mode === 'navigate') {
+      event.respondWith(
+        fetch(req).catch(async () => (await fromCache(OFFLINE)) || Response.error()),
+      );
+      return;
+    }
+    const url = new URL(req.url);
+    if (url.origin !== self.location.origin || url.search || !OFFLINE_FILES.includes(url.pathname)) return;
+    event.respondWith(fetch(req).catch(async () => (await fromCache(url.pathname)) || Response.error()));
   });
 
   self.addEventListener('push', (event) => {

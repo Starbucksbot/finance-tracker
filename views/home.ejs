@@ -119,10 +119,11 @@
       <ul class="hlist">
         <% debts.forEach(function (d) { %>
           <li>
-            <a class="hrow <%= d.colorClass %>" href="/savings#debts">
+            <%# Opens the card's own sheet here (Pay is one tap in it); saving there reloads Home. %>
+            <a class="hrow <%= d.colorClass %>" href="/savings/debts/<%= d.id %>?from=home" hx-get="/savings/debts/<%= d.id %>?from=home" hx-target="#sheet-body">
               <span class="hrow-top"><span class="hname"><i class="dot" aria-hidden="true"></i><%= d.name %></span><b><%= money(d.owedCents) %></b></span>
               <% if (d.paidPct !== null) { %><progress class="share" max="100" value="<%= d.paidPct %>" aria-hidden="true"></progress><% } %>
-              <span class="hrow-meta"><span><%= d.owedCents === 0 ? 'Paid off' : d.paidPct !== null ? d.paidPct + '% paid off' : (d.kind === 'card' ? 'Card' : 'Loan') %></span><span><%= d.owedCents > 0 ? d.dueText : '' %></span></span>
+              <span class="hrow-meta"><span><%= d.owedCents === 0 ? 'Paid off' : d.paidPct !== null ? d.paidPct + '% paid off' : (d.kind === 'card' ? 'Card' : 'Loan') %></span><span class="<%= d.statusTone ? 't-' + d.statusTone : '' %>"><%= d.statusText %></span></span>
             </a>
           </li>
         <% }); %>
@@ -156,11 +157,14 @@
       <ul class="legend">
         <% spend.forEach(function (s) { %>
           <li class="cat-<%= s.categoryId %>">
-            <div class="lrow"><i class="dot" aria-hidden="true"></i><span><%= s.name %></span><em><%= s.percentLabel %></em><b><%= money(s.cents) %></b></div>
-            <progress class="share" max="100" value="<%= s.bar %>" aria-hidden="true"></progress>
+            <a class="lhit" href="<%= s.href %>">
+              <div class="lrow"><i class="dot" aria-hidden="true"></i><span><%= s.name %></span><em><%= s.percentLabel %></em><b><%= money(s.cents) %></b><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div>
+              <progress class="share" max="100" value="<%= s.bar %>" aria-hidden="true"></progress>
+            </a>
           </li>
         <% }); %>
       </ul>
+      <p class="hint">Tap a category to see its entries.</p>
     <% } %>
   </section>
 

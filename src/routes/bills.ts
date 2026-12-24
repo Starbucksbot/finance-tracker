@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { isDebt, type RecurringKind } from '../db/repo.js';
 import { lastDayOf, monthLabel, monthStart, nextMonth, prevMonth, shiftDay, shiftMonth, shortDate } from '../months.js';
 import { paletteClass } from '../palette.js';
-import { monthlyInterest } from '../plan.js';
+import { dueState, monthlyInterest } from '../plan.js';
 import { daysInMonth, occurrencesBetween, weekdayOf } from '../recurring.js';
 import type { RouteCtx } from './ctx.js';
 import { ruleTitle } from './recurring.js';
@@ -55,8 +55,9 @@ export function projectedBills(ctx: RouteCtx, from: string, to: string): Bill[] 
  * Card and loan payments due from `from` to `to`, today on: on each one's due day, at the
  * planned payment (else the minimum), worked out month by month the way the payoff estimate is
  * (pay, then next month's interest), so the last one is only what's left and none come after
- * it. This month's is left out once a payment to it was made this month; one whose due day has
- * already passed unpaid is left out too, and what it would have paid stays owed. Cards and loans
+ * it. One already covered by a payment is left out (dueState in plan.ts, the rule the rows and
+ * reminders use: a payment since the due date before it); this month's, when its due day has
+ * passed unpaid, is left out too, and what it would have paid stays owed. Cards and loans
  * without a due day or a payment amount, or with nothing owed, have none.
  */
 export function dueDebtPayments(ctx: RouteCtx, from: string, to: string): Bill[] {
@@ -64,14 +65,21 @@ export function dueDebtPayments(ctx: RouteCtx, from: string, to: string): Bill[]
   const start = from < today ? today : from;
   if (to < start) return [];
   const thisMonth = today.slice(0, 7);
-  const paidThisMonth = new Set(ctx.repo.debtPaymentsBetween(monthStart(thisMonth), lastDayOf(thisMonth)).map((p) => p.accountId));
+  const dates = new Map<number, string[]>();
+  for (const p of ctx.repo.debtPaymentsBetween(monthStart(prevMonth(thisMonth)), today)) {
+    dates.set(p.accountId, [...(dates.get(p.accountId) ?? []), p.date]);
+  }
   const bills: Bill[] = [];
   for (const a of ctx.repo.listAccounts(today)) {
     const pay = a.planCents ?? a.minCents;
     if (!isDebt(a.kind) || a.dueDay === null || pay === null || a.balanceCents <= 0) continue;
     let owed = a.balanceCents;
+    const st = dueState(today, a.dueDay, dates.get(a.id) ?? [], a.addedOn);
+    const covered = new Set<string>(); // months whose payment is already made
+    if (!st.passed && st.due.slice(0, 7) !== thisMonth) covered.add(thisMonth);
+    if (st.paid) covered.add(st.due.slice(0, 7));
     for (let m = thisMonth, n = 0; m <= to.slice(0, 7) && owed > 0 && n < 600; m = nextMonth(m), n++) {
-      if (m === thisMonth && paidThisMonth.has(a.id)) continue; // this month's is paid
+      if (covered.has(m)) continue; // already paid
       const amount = Math.min(pay, owed);
       const date = `${m}-${String(Math.min(a.dueDay, daysInMonth(m))).padStart(2, '0')}`;
       if (m === thisMonth && date < today) {

@@ -6,10 +6,11 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { isCash, isDebt, type AccountKind, type Activity, type DebtAccount, type DebtEntry, type Goal, type MoneyAccount, type MoveError } from '../db/repo.js';
-import { centsToInput, formatRate, parseAmount, parseBalance, rateToInput } from '../money.js';
+import { centsToInput, formatRate, MAX_CENTS, parseAmount, parseBalance, rateToInput } from '../money.js';
 import { dayLabel, isDate, isMonth, monthShort, type Month } from '../months.js';
 import { COLOR_RE, PALETTE, paletteClass } from '../palette.js';
-import { notFound, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
+import { dueState } from '../plan.js';
+import { isHtmx, notFound, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
 import { body, errorsFrom as fieldErrors, moneyField, optionalMoneyField, rateField, str, type FieldErrors } from './form.js';
 
 const MSG = {
@@ -76,6 +77,61 @@ export const ordinal = (n: number): string => {
 
 const shortMonth = (m: Month): string => `${monthShort(m)} ${m.slice(0, 4)}`;
 
+/** Days from now within which a due date reads "Due in N days" (further out: "Due on the 15th"). */
+const SOON_DAYS = 10;
+
+/**
+ * Where the next payment stands, for the card and loan rows: 'Paid this month', 'Next payment
+ * made' (next month's, paid early), 'Due today', 'Due tomorrow', 'Due in 4 days', 'Due on the 15th',
+ * 'Due date passed' (nothing paid since the due date before it), or '' (nothing owed, or no due
+ * day). Once this month's due date is met it counts towards next month's, across the month's end
+ * (due on the 1st, on Dec 31: 'Due tomorrow'). Same rule as the reminders (dueState in plan.ts).
+ * A due day past the month's end falls on its last day (31 → Feb 28). `today` is the person's own
+ * day ('YYYY-MM-DD'); `paymentDates` its payments from the start of last month on.
+ */
+export function dueStatus(
+  today: string,
+  a: { dueDay: number | null; owedCents: number; paidThisMonthCents: number; paymentDates: string[]; addedOn?: string },
+): { text: string; tone: 'ok' | 'warn' | '' } {
+  if (a.owedCents <= 0) return { text: '', tone: '' };
+  if (!a.dueDay) return a.paidThisMonthCents > 0 ? { text: 'Paid this month', tone: 'ok' } : { text: '', tone: '' };
+  const st = dueState(today, a.dueDay, a.paymentDates, a.addedOn);
+  if (st.passed) return { text: 'Due date passed', tone: 'warn' };
+  if (st.paid) return { text: st.due.slice(0, 7) === today.slice(0, 7) ? 'Paid this month' : 'Next payment made', tone: 'ok' };
+  const days = Math.round((Date.parse(`${st.due}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+  if (days === 0) return { text: 'Due today', tone: 'warn' };
+  if (days === 1) return { text: 'Due tomorrow', tone: 'warn' };
+  if (days <= SOON_DAYS) return { text: `Due in ${days} days`, tone: '' };
+  return { text: `Due on the ${ordinal(Number(st.due.slice(8, 10)))}`, tone: '' };
+}
+
+/**
+ * The amount buttons above a payment's amount: minimum, planned and the full amount owed, each
+ * only when it applies, none above what's owed (or the most one payment can be), and one button
+ * per amount (the fuller name wins: Full, then Planned, then Minimum). Shown in that order.
+ */
+export function payChoices(
+  owedCents: number,
+  minCents: number | null,
+  planCents: number | null,
+): Array<{ label: 'Minimum' | 'Planned' | 'Full'; cents: number; input: string }> {
+  if (owedCents <= 0) return [];
+  const cap = (c: number | null): number | null => (c !== null && c > 0 ? Math.min(c, owedCents, MAX_CENTS) : null);
+  const wanted: Array<['Minimum' | 'Planned' | 'Full', number | null]> = [
+    ['Full', owedCents <= MAX_CENTS ? owedCents : null],
+    ['Planned', cap(planCents)],
+    ['Minimum', cap(minCents)],
+  ];
+  const seen = new Set<number>();
+  const out: Array<{ label: 'Minimum' | 'Planned' | 'Full'; cents: number; input: string }> = [];
+  for (const [label, cents] of wanted) {
+    if (cents === null || seen.has(cents)) continue;
+    seen.add(cents);
+    out.unshift({ label, cents, input: centsToInput(cents) });
+  }
+  return out;
+}
+
 /** A card or loan as the Money tab and its sheet show it: plain sentences, worked out here. */
 export interface DebtView extends DebtAccount {
   owedCents: number;
@@ -84,6 +140,10 @@ export interface DebtView extends DebtAccount {
   rateText: string;
   /** 'Due on the 15th', or '' when no due day is set. */
   dueText: string;
+  /** The next payment on the rows: 'Paid this month', 'Due in 3 days'… or '' (see dueStatus). */
+  statusText: string;
+  /** 'ok' (paid), 'warn' (due today/tomorrow or passed) or ''. */
+  statusTone: 'ok' | 'warn' | '';
   /** When it's paid off at the planned (else minimum) payment, in words. */
   payoffText: string;
   /** Paid off since added, 0–100, or null (nothing was owed when it was added). */
@@ -100,12 +160,15 @@ export function debtView(ctx: RouteCtx, a: DebtAccount, goal: Goal | null): Debt
   else if (plan.months === null) payoffText = `At ${ctx.money(plan.paymentCents)} a month the interest keeps up: it never gets paid off. Pay more each month.`;
   else if (plan.months === 1) payoffText = `Paid off with your next payment of ${ctx.money(Math.min(owed, plan.paymentCents))}.`;
   else payoffText = `Paid off in ${plan.months} months (${shortMonth(plan.doneBy ?? '')}) at ${ctx.money(plan.paymentCents)} a month.`;
+  const status = dueStatus(ctx.today(), { dueDay: a.dueDay, owedCents: owed, paidThisMonthCents: a.paidThisMonthCents, paymentDates: a.paymentDates, addedOn: a.addedOn });
   return {
     ...a,
     owedCents: owed,
     colorClass: paletteClass(a.color),
     rateText: a.aprBp > 0 ? `${formatRate(a.aprBp)} APR` : 'No interest rate set',
     dueText: a.dueDay ? `Due on the ${ordinal(a.dueDay)}` : '',
+    statusText: status.text,
+    statusTone: status.tone,
     payoffText,
     paidPct: a.paidOffPct === null ? null : Math.round(a.paidOffPct * 100),
     goal,
@@ -140,7 +203,23 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
   const { repo } = ctx;
   const router = Router();
 
-  const done = (req: Request, res: Response): void => sheetDone(req, res, { view: 'savings-view', locals: viewLocals(), url: '/savings' });
+  /**
+   * A card's sheet opened from Home (?from=home, on its links and form actions) has no Money view
+   * under it to swap: its saves close the sheet and Home reloads its own numbers (entriesChanged,
+   * views/partials/refresh.ejs); a plain browser goes back to Home.
+   */
+  const fromHome = (req: Request): boolean => req.query['from'] === 'home';
+  router.use(['/savings/debts', '/savings/debt-entries'], (req, res, next) => {
+    res.locals['fromHome'] = fromHome(req);
+    next();
+  });
+
+  const done = (req: Request, res: Response): void => {
+    if (!fromHome(req)) return sheetDone(req, res, { view: 'savings-view', locals: viewLocals(), url: '/savings' });
+    if (!isHtmx(req)) return res.redirect(303, '/');
+    res.set({ 'HX-Trigger': JSON.stringify({ entriesChanged: true, closeSheet: true }), 'HX-Reswap': 'none' });
+    res.status(200).send('');
+  };
 
   /** This person's card or loan from :id (any, or only an open one), or a 404. */
   const debtOr404 = (req: Request, res: Response, open = false): MoneyAccount | undefined => {
@@ -157,7 +236,7 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
   const viewOf = (a: MoneyAccount): DebtView => {
     const o = repo.debtsOverview(ctx.today());
     const d = [...o.accounts, ...o.hidden].find((x) => x.id === a.id);
-    return debtView(ctx, d ?? { ...a, interestThisYearCents: 0, paidThisMonthCents: 0, paidOffPct: null }, goalOf(a.id));
+    return debtView(ctx, d ?? { ...a, interestThisYearCents: 0, paidThisMonthCents: 0, paymentDates: [], paidOffPct: null }, goalOf(a.id));
   };
 
   // ---------- add / edit ----------
@@ -292,6 +371,7 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
     values,
     errors,
     sources: sources(),
+    choices: payChoices(Math.max(0, a.balanceCents), a.minCents, a.planCents),
   });
 
   router.get('/savings/debts/:id/pay', (req, res) => {
@@ -437,14 +517,16 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
     if (!a) return;
     const g = goalOf(a.id);
     if (!g) return notFound(res, 'goal');
+    const q = fromHome(req) ? '?from=home' : '';
     renderSheet(req, res, 'confirm-delete', {
       title: 'Delete the payoff goal?',
       tab: 'savings',
       note: `Only the goal goes: ${a.name} and its payments stay as they are.`,
-      action: `/savings/debts/${a.id}/goal/delete`,
-      target: '#savings-view',
+      action: `/savings/debts/${a.id}/goal/delete${q}`,
+      target: fromHome(req) ? '#sheet-body' : '#savings-view',
+      swap: fromHome(req) ? 'innerHTML' : 'outerHTML',
       button: 'Delete goal',
-      keepHref: `/savings/debts/${a.id}/goal`,
+      keepHref: `/savings/debts/${a.id}/goal${q}`,
     });
   });
 

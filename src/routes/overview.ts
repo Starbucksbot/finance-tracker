@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import { currencySymbol } from '../money.js';
-import { lastDayOf, monthLabel, monthName, monthShort, nextMonth, prevMonth, shiftDay, type Month } from '../months.js';
+import { lastDayOf, monthLabel, monthName, monthStart, monthShort, nextMonth, prevMonth, shiftDay, type Month } from '../months.js';
 import { PACE_H, PACE_PAD, PACE_W, paceChart } from '../pace.js';
 import { daysInMonth, weekdayOf } from '../recurring.js';
 import type { RouteCtx } from './ctx.js';
 import { comingUp, projectedBills } from './bills.js';
 import { debtsLocals } from './debts.js';
 import { homeChallenges, homeHabits } from './progress.js';
+import { categorySearchHref } from './search.js';
 
 /** The big number on top of Home's chart (see the "Pace" layout in views/home.ejs). */
 export type HomeHero =
@@ -225,7 +226,7 @@ export function overviewRouter(ctx: RouteCtx): Router {
       spend: spend.map((s) => {
         const percent = total ? Math.round((s.cents / total) * 100) : 0;
         // Real spending never shows as "0%", and always gets a sliver of bar.
-        return { ...s, percent, bar: s.cents > 0 ? Math.max(percent, 1) : 0, percentLabel: percent === 0 && s.cents > 0 ? '<1%' : `${percent}%` };
+        return { ...s, href: categorySearchHref(s.categoryId, monthStart(month), lastDayOf(month), 'home'), percent, bar: s.cents > 0 ? Math.max(percent, 1) : 0, percentLabel: percent === 0 && s.cents > 0 ? '<1%' : `${percent}%` };
       }),
       series: series.map((p) => ({
         ...p,
