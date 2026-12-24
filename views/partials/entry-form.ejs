@@ -33,9 +33,11 @@
 
   <fieldset class="seg">
     <legend class="sr-only">Type</legend>
-    <label><input type="radio" name="type" value="expense"<%= values.type !== 'income' ? ' checked' : '' %>><span>Expense</span></label>
+    <label><input type="radio" name="type" value="expense"<%= values.type !== 'income' && values.type !== 'refund' ? ' checked' : '' %>><span>Expense</span></label>
+    <label><input type="radio" name="type" value="refund"<%= values.type === 'refund' ? ' checked' : '' %>><span>Refund</span></label>
     <label><input type="radio" name="type" value="income"<%= values.type === 'income' ? ' checked' : '' %>><span>Income</span></label>
   </fieldset>
+  <p class="hint refund-hint">A refund is money back on something you bought: it lowers that category's spending and budget, and isn't income.</p>
   <% if (errors.type) { %><p class="msg msg-error" role="alert"><%= errors.type %></p><% } %>
 
   <div data-split-single<%= splitOpen ? ' hidden' : '' %>>
@@ -88,6 +90,23 @@
   <input id="entry-date" class="field" type="date" name="date" value="<%= values.date %>" required>
   <% if (errors.date) { %><p class="msg msg-error" role="alert"><%= errors.date %></p><% } %>
 
+  <%# Only for people with a card (Money tab); hidden for income (app.css). A card purchase is
+      spending and adds to what's owed on the card; a refund to the card takes it off. %>
+  <% if (cards.length) { %>
+    <div class="paid-with">
+      <label class="lab" for="entry-card">Paid with</label>
+      <select id="entry-card" class="field<%= errors.accountId ? ' has-error' : '' %>" name="accountId">
+        <option value="">Cash or debit</option>
+        <% cards.forEach(function (c) { %>
+          <option value="<%= c.id %>"<%= String(c.id) === values.accountId ? ' selected' : '' %>><%= c.name %></option>
+        <% }); %>
+      </select>
+      <% if (errors.accountId) { %><p class="msg msg-error" role="alert"><%= errors.accountId %></p><% } %>
+    </div>
+  <% } else if (errors.accountId) { %>
+    <p class="msg msg-error" role="alert"><%= errors.accountId %></p>
+  <% } %>
+
   <% if (!entryId) { %>
     <div data-split-single<%= splitOpen ? ' hidden' : '' %>>
     <label class="lab" for="entry-repeat">Repeat</label>
@@ -116,7 +135,7 @@
   <% } %>
   <% if (entryId) { %>
     <%# No JavaScript: the link opens the "Delete this entry?" page. htmx: deletes at once, with Undo. %>
-    <a class="btn btn-danger" href="/entries/<%= entryId %>/delete?month=<%= month %><%= back ? '&back=' + encodeURIComponent(back) : '' %>"
+    <a class="btn btn-danger btn-apart" href="/entries/<%= entryId %>/delete?month=<%= month %><%= back ? '&back=' + encodeURIComponent(back) : '' %>"
        hx-post="/entries/<%= entryId %>/delete" hx-target="#toast" hx-swap="innerHTML">Delete entry</a>
   <% } %>
 </form>

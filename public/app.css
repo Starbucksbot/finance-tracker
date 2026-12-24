@@ -6,8 +6,10 @@
   --line: #333;
   --text: #e8e8e8;
   --muted: #9a9a9a;
-  --accent: #7f77dd;
-  --accent-press: #6a62c9;
+  --accent: #7f77dd;          /* borders, focus rings, dots */
+  --accent-fill: #6a62c9;     /* under white text: 5.0:1 (white on --accent is only 3.8:1) */
+  --accent-press: #5b53b8;    /* pressed fill: 6.2:1 */
+  --accent-text: #a9a3f0;     /* accent-coloured text on dark surfaces: 6.1:1 or more */
   --income: #5dcaa5;
   --danger: #f09595;
   --warning: #ef9f27;
@@ -21,9 +23,10 @@
 html {
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
-  overscroll-behavior: none;
   background: var(--bg);
 }
+/* Pull-to-refresh works on the page; not while a sheet is open (it would throw away what's typed). */
+html:has(dialog[open]) { overscroll-behavior: none; }
 
 body {
   margin: 0;
@@ -129,7 +132,7 @@ input, textarea, select { font: inherit; font-size: 16px; color: var(--text); }
   text-decoration: none;
   cursor: pointer;
 }
-.btn-primary { background: var(--accent); color: #fff; }
+.btn-primary { background: var(--accent-fill); color: #fff; }
 .btn-secondary { background: var(--surface-2); color: var(--text); }
 .btn-link { background: transparent; color: var(--muted); font-weight: 500; margin-top: 12px; }
 
@@ -202,13 +205,13 @@ input, textarea, select { font: inherit; font-size: 16px; color: var(--text); }
   bottom: calc(64px + env(safe-area-inset-bottom, 0px) + 16px);
   height: 56px; padding: 0 22px; border-radius: 28px;
   display: flex; align-items: center; gap: 8px;
-  background: var(--accent); color: #fff; text-decoration: none;
+  background: var(--accent-fill); color: #fff; text-decoration: none;
   font-size: 17px; font-weight: 600;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
   transition: transform 120ms var(--ease-out);
 }
 .fab svg { width: 22px; height: 22px; }
-.fab:active { transform: scale(0.96); }
+.fab:active { transform: scale(0.96); background: var(--accent-press); }
 
 /* ---------- bottom sheet (native <dialog>) ---------- */
 dialog.sheet {
@@ -420,8 +423,11 @@ button, [role='button'] {
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 @media (hover: hover) and (pointer: fine) {
+  .pace-seg-btn:hover:not([aria-pressed="true"]) { color: var(--text); }
+  .head:hover, .hrow:hover { background: var(--surface-2); }
   .range-chip:hover { background: #313131; }
-  .btn-primary:hover { background: #8d86e6; }
+  .btn-primary:hover, .fab:hover { background: #6f67cf; }
+  .toast-msg:hover { animation-play-state: paused; }
   .btn-secondary:hover { background: #313131; }
   .icon-btn:hover { color: var(--text); }
   .btn-danger:hover { background: #4a2b2f; }
@@ -493,8 +499,8 @@ a.bitem:active { opacity: 0.8; }
   min-height: 52px; padding: 4px 6px 4px 16px; border-radius: 14px;
   background: #2c2c2c; color: var(--text); font-size: 16px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); pointer-events: auto;
-  /* In, stay 6 s, out; then gone (and not clickable). */
-  animation: toast-in 200ms var(--ease-out), toast-out 250ms ease-in 5.75s forwards;
+  /* In, stay 10 s, out; then gone (and not clickable). Undo itself is good for 10 minutes. */
+  animation: toast-in 200ms var(--ease-out), toast-out 250ms ease-in 9.75s forwards;
 }
 .toast-msg span { min-width: 0; overflow-wrap: anywhere; }
 .toast-msg form { margin: 0; flex: none; }
@@ -503,28 +509,22 @@ a.bitem:active { opacity: 0.8; }
   background: transparent; color: #a9a3f0; font: inherit; font-size: 16px; font-weight: 600;
 }
 .toast-btn:active { background: #383838; }
-/* Someone on a keyboard or TalkBack is on the Undo button: it stays until they move on. */
-.toast-msg:focus-within { animation-play-state: paused; }
+/* Someone on a keyboard or TalkBack is on the Undo button, or a finger is on the toast (.held,
+   app.js): it stays until they move on. */
+.toast-msg:focus-within, .toast-msg.held { animation-play-state: paused; }
+/* A problem (no connection, page expired) stays until it's dismissed. */
+.toast-msg.toast-stay { animation: toast-in 200ms var(--ease-out); border: 1px solid #5a3438; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(12px); } }
 @keyframes toast-out { to { opacity: 0; transform: translateY(12px); visibility: hidden; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .toast-msg { animation: toast-fade 1ms linear 6s forwards; }
+  .toast-msg { animation: toast-fade 1ms linear 10s forwards; }
+  .toast-msg.toast-stay { animation: none; }
   .fav:active { transform: none; }
 }
 @keyframes toast-fade { to { opacity: 0; visibility: hidden; } }
 
-/* ---------- habits: streak chip, recap banner, progress, calendar, badges, recap ---------- */
-.habit-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.habit-bar form { margin: 0; }
-.streak-chip {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px 0 10px;
-  border-radius: 22px; background: var(--surface); color: var(--muted); text-decoration: none; font-size: 16px;
-}
-.streak-chip svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
-.streak-chip.on { color: var(--warning); }
-.streak-chip.on span { color: var(--text); font-weight: 600; }
-.streak-chip:active { transform: scale(0.97); }
+/* ---------- habits: recap banner, progress, calendar, badges, recap ---------- */
 .recap-banner {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 52px;
   margin-top: 14px; padding: 0 12px 0 16px; border-radius: 14px; background: #2b2946; color: var(--text);
@@ -584,7 +584,6 @@ a.bitem:active { opacity: 0.8; }
 
 @media (prefers-reduced-motion: reduce) {
   .celebrate, .celebrate-icon { animation: none; }
-  .streak-chip:active { transform: none; }
 }
 
 /* Settings → Notifications */
@@ -611,12 +610,8 @@ a.bitem:active { opacity: 0.8; }
 .notify-form:has(input[name='remind']:not(:checked)) .check-sub { display: none; }
 
 /* Home: daily amount and what's coming up; Bills calendar */
-.text-link { display: inline-block; padding: 12px 0; color: var(--accent); font-weight: 500; text-decoration: none; }
+.text-link { display: inline-block; padding: 12px 0; color: var(--accent-text); font-weight: 500; text-decoration: none; }
 .day-setup { margin: 6px 0 0; font-size: 15px; }
-.day-card { margin-top: 14px; padding: 14px 16px; border-radius: 16px; background: var(--surface); }
-.day-card strong { display: block; font-size: 28px; font-weight: 600; color: var(--income); overflow-wrap: anywhere; }
-.day-card.over strong { color: var(--warning); }
-.day-card small { display: block; margin-top: 2px; font-size: 15px; color: var(--muted); }
 .coming-up {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px;
   margin-top: 10px; padding: 8px 10px 8px 16px; border-radius: 14px; background: var(--surface);
@@ -631,14 +626,14 @@ a.bitem:active { opacity: 0.8; }
 .b-out { background: var(--danger); }
 .b-in { background: var(--income); }
 .b-save { background: var(--accent); }
-.amt.b-save-t { color: var(--accent); }
+.amt.b-save-t { color: var(--accent-text); }
 .bills-day .row:active { opacity: 1; }
 
 /* Entries: search, filters, split */
 .search-bar { display: flex; gap: 8px; margin-top: 12px; }
 .search-bar .field { flex: 1; min-width: 0; }
 .search-bar .btn { width: auto; flex: none; margin: 0; padding: 0 16px; min-height: 50px; }
-.search-bar .btn.on { color: var(--accent); }
+.search-bar .btn.on { color: var(--accent-text); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .more-btn { margin-top: 16px; }
 .split-tag {
@@ -666,7 +661,7 @@ a.bitem:active { opacity: 0.8; }
 .imp-file { padding: 12px 14px; min-height: 50px; }
 .imp-file::file-selector-button {
   min-height: 36px; margin-right: 12px; padding: 0 14px; border: 0; border-radius: 10px;
-  background: var(--accent); color: #fff; font: inherit; font-weight: 600;
+  background: var(--accent-fill); color: #fff; font: inherit; font-weight: 600;
 }
 .imp-paste summary { min-height: 44px; display: flex; align-items: center; color: #a9a3f0; cursor: pointer; }
 .imp-text { min-height: 120px; padding: 12px 14px; font-family: ui-monospace, monospace; font-size: 16px; resize: vertical; }
@@ -714,7 +709,7 @@ a.chal:active { opacity: 0.7; }
 .board { list-style: none; margin: 0; padding: 0; }
 .board-row { display: flex; align-items: center; gap: 12px; min-height: 52px; }
 .board-row + .board-row { border-top: 1px solid #262626; }
-.board-row.me .board-name { color: var(--accent); }
+.board-row.me .board-name { color: var(--accent-text); }
 .board-name { flex: 1; min-width: 0; font-size: 17px; overflow-wrap: anywhere; }
 .board-name small { color: var(--muted); font-size: 14px; }
 .board-num { width: 52px; flex: none; display: flex; flex-direction: column; align-items: flex-end; }
@@ -722,15 +717,155 @@ a.chal:active { opacity: 0.7; }
 .board-num small { font-size: 13px; color: var(--muted); }
 .text-link.inline { display: inline; padding: 0; }
 
-/* Home: this week's challenges */
-.chal-card {
-  display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 12px 16px; border-radius: 14px;
-  background: var(--surface); color: var(--text); text-decoration: none; font-size: 15px;
-}
-.chal-card:active { opacity: 0.8; }
-.chal-card-h { font-size: 14px; color: var(--muted); }
-.chal-line { display: flex; justify-content: space-between; gap: 10px; }
-.chal-line > span { min-width: 0; overflow-wrap: anywhere; }
-
 /* Year in review */
 .so-far { font-size: 14px; font-weight: 500; color: var(--muted); }
+
+/* Entry form: the refund line shows only while Refund is picked. */
+.sheet-form .refund-hint { display: none; }
+.sheet-form:has(input[name='type'][value='refund']:checked) .refund-hint { display: block; }
+
+/* ---- Money tab: Savings & investments, Cards & loans ---- */
+.sec-h { font-size: 20px; font-weight: 600; margin: 30px 0 0; }
+.sec-h:first-of-type { margin-top: 14px; }
+.debt .btop .amt { font-weight: 600; font-variant-numeric: tabular-nums; }
+.debt .hint { margin-top: 4px; }
+.debt progress.prog { margin-top: 10px; }
+.debt-sum .due { color: var(--muted); }
+.paid-with { margin-top: 4px; }
+.sheet-form:has(input[name='type'][value='income']:checked) .paid-with { display: none; }
+
+/* ---------- requests on their way, and ones that failed ---------- */
+.btn[disabled], .btn[aria-disabled='true'], .toast-btn[disabled] { opacity: 0.6; cursor: progress; }
+a[aria-disabled='true'] { pointer-events: none; }
+form[aria-busy] .btn[disabled] { transform: none; }
+.req-error { margin: 4px 0 0; }
+.req-error .btn { margin-top: 8px; }
+/* Delete sits well apart from Save, so a slip of the thumb doesn't hit it. */
+.btn.btn-apart, .sheet-form .btn.btn-apart { margin-top: 28px; }
+
+/* ---------- Home ("Pace"): heads up, the big number on the month's chart, cards, savings ---------- */
+.heads { margin-top: 12px; }
+.heads-row {
+  list-style: none; margin: 0; padding: 6px 4px; border-radius: 14px; background: var(--surface);
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+}
+.heads-row > li { min-width: 0; display: flex; }
+.heads-row > li + li { border-left: 1px solid #2c2c2c; }
+.heads-row form { margin: 0; display: flex; flex: 1; min-width: 0; }
+.head {
+  flex: 1; min-width: 0; min-height: 48px; padding: 4px 10px; display: flex; flex-direction: column; justify-content: center; gap: 1px;
+  color: var(--text); text-decoration: none; border: 0; background: none; font: inherit; text-align: left; cursor: pointer;
+  border-radius: 10px; transition: transform 120ms var(--ease-out);
+}
+.head:active { transform: scale(0.97); }
+.head b { display: flex; align-items: center; gap: 5px; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.head small { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.head svg { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linejoin: round; }
+.streak-chip.on svg { stroke: var(--warning); }
+.head-btn b { color: var(--accent-text); }
+
+.pace { margin-top: 18px; }
+.pace-lab { margin: 0; font-size: 15px; font-weight: 500; color: var(--muted); }
+.pace-big-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.pace-big { font-size: 44px; line-height: 1.1; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.over .pace-big { color: var(--danger); }
+.pace-badge { font-size: 14px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.pace-badge.t-ok { color: var(--income); background: color-mix(in srgb, var(--income) 14%, transparent); }
+.pace-badge.t-bad { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.pace-sub { margin: 4px 0 0; font-size: 14px; line-height: 1.4; color: var(--muted); }
+
+/* Readout: fixed height so the chart never jumps while it's scrubbed. */
+.pace-ro { margin-top: 14px; min-height: 62px; }
+.pace-ro-t { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pace-ro-row { display: grid; grid-template-columns: 1fr 1fr 1.1fr; gap: 8px; margin-top: 4px; }
+.pace-ro-c { min-width: 0; display: flex; flex-direction: column; }
+.pace-ro-c small { font-size: 12px; color: var(--muted); white-space: nowrap; display: flex; align-items: center; gap: 5px; }
+.pace-ro-c b { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t-in, .pace-ro-c b.t-ok { color: var(--income); }
+.pace-ro-c b.t-bad { color: var(--danger); }
+
+.key { display: inline-block; width: 12px; height: 3px; border-radius: 2px; flex: none; }
+.key.k-in { background: var(--income); height: 8px; }
+.key.k-out { background: var(--danger); }
+.key.k-plan { background: repeating-linear-gradient(90deg, #8a8a8a 0 3px, transparent 3px 6px); }
+.key.k-pace { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--danger) 60%, transparent) 0 3px, transparent 3px 6px); }
+.pace-legend { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); }
+.pace-legend li { display: inline-flex; align-items: center; gap: 6px; }
+
+.pace-plot {
+  margin-top: 4px; width: 100%; border-radius: 12px; outline: none; cursor: crosshair;
+  touch-action: pan-y; /* sideways drags read the chart, up and down still scrolls the page */
+  -webkit-user-select: none; user-select: none;
+}
+.pace-plot:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.pace-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.pace-grid { stroke: #262626; stroke-width: 1; }
+.pace-base { stroke: #3a3a3a; stroke-width: 1; }
+.pace-ytxt, .pace-xtxt { fill: #8a8a8a; font-size: 11px; font-variant-numeric: tabular-nums; }
+.pace-today { stroke: #5a5a5a; stroke-width: 1; }
+.pace-today-txt { fill: var(--muted); font-size: 11px; font-weight: 600; }
+.pace-in-area { fill: color-mix(in srgb, var(--income) 16%, transparent); stroke: none; }
+.pace-in-line, .pace-out-line { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.pace-in-line { stroke: var(--income); }
+.pace-out-line { stroke: var(--danger); }
+.pace-plan { fill: none; stroke: #8a8a8a; stroke-width: 1.5; stroke-dasharray: 4 4; }
+.pace-proj-out { fill: none; stroke: color-mix(in srgb, var(--danger) 55%, transparent); stroke-width: 2; stroke-dasharray: 3 5; stroke-linecap: round; }
+.pace-proj-in { fill: none; stroke: color-mix(in srgb, var(--income) 45%, transparent); stroke-width: 2; stroke-dasharray: 3 5; stroke-linecap: round; }
+.pace-proj-dot { fill: var(--bg); stroke: color-mix(in srgb, var(--danger) 70%, transparent); stroke-width: 1.5; }
+.pace-end-in { fill: var(--income); stroke: var(--bg); stroke-width: 2; }
+.pace-end-out { fill: var(--danger); stroke: var(--bg); stroke-width: 2; }
+.pace-cross-line { stroke: #cfcfcf; stroke-width: 1; }
+.pace-cross-in { fill: var(--income); stroke: var(--bg); stroke-width: 2; }
+.pace-cross-out { fill: var(--danger); stroke: var(--bg); stroke-width: 2; }
+.pace-cross-plan { fill: var(--bg); stroke: #9a9a9a; stroke-width: 1.5; }
+.pace-cross.is-off { display: none; }
+.pace-cross.is-future .pace-cross-line { stroke-dasharray: 3 3; }
+
+/* First load only (app.js adds is-anim): lines draw, fills fade. Never blocks a tap. */
+.is-anim .pace-draw { stroke-dasharray: 1 1; animation: pace-draw 600ms var(--ease-out) both; }
+.is-anim .pace-fade { animation: pace-fade 360ms ease-out both; }
+.is-anim .pace-d1 { animation-delay: 40ms; }
+.is-anim .pace-d2 { animation-delay: 80ms; }
+.is-anim .pace-d3 { animation-delay: 160ms; }
+.is-anim .pace-d4 { animation-delay: 240ms; }
+@keyframes pace-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes pace-fade { from { opacity: 0; } to { opacity: 1; } }
+
+.pace-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; margin-top: 10px; padding: 4px; border-radius: 14px; background: var(--surface); }
+.pace-seg-btn {
+  min-height: 44px; border: 0; border-radius: 10px; background: transparent; color: var(--muted);
+  font: inherit; font-size: 15px; font-weight: 500; cursor: pointer;
+  transition: background-color 160ms ease-out, color 160ms ease-out, transform 120ms var(--ease-out);
+}
+.pace-seg-btn[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
+.pace-seg-btn:active { transform: scale(0.97); }
+
+.home-sec { margin-top: 26px; }
+.home-h { margin: 0 0 10px; font-size: 17px; font-weight: 600; }
+.home-h-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.home-meta { font-size: 15px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.home-sec .hint { margin: 8px 0 0; }
+.nums { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.num.wide { grid-column: 1 / 3; }
+.num { min-width: 0; background: var(--surface); border-radius: 12px; padding: 10px; }
+.num small { display: block; font-size: 13px; color: var(--muted); }
+.num strong { display: block; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.hlist { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: 16px; }
+.hlist > li + li { border-top: 1px solid #2a2a2a; }
+.hrow { display: block; padding: 14px 16px; color: var(--text); text-decoration: none; border-radius: 16px; }
+.hsave { background: var(--surface); }
+.hrow:active { opacity: 0.8; }
+.hrow-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.hname { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.hrow .dot { width: 10px; height: 10px; border-radius: 3px; flex: none; background: var(--cat, #9a9a9a); }
+.hrow-top b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hrow progress { margin-top: 8px; }
+.hrow-meta { display: flex; justify-content: space-between; gap: 10px; margin-top: 6px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hrow-meta span:last-child { text-align: right; }
+
+@media (prefers-reduced-motion: reduce) {
+  .is-anim .pace-draw, .is-anim .pace-fade { animation: none; }
+  .pace-seg-btn, .head { transition: none; }
+  .head:active, .pace-seg-btn:active { transform: none; }
+}
+.num.wide strong { font-size: 22px; }

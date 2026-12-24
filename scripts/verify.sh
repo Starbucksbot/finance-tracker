@@ -96,9 +96,10 @@ for h in "content-security-policy: default-src 'self'" "strict-transport-securit
          "x-content-type-options: nosniff" "x-robots-tag: noindex" "x-frame-options: deny"; do
   grep -qi "^$h" <<<"$HDRS" || die "missing header: $h"
 done
-grep -qi '^set-cookie: fin.sid=.*HttpOnly.*Secure.*SameSite=Strict' <<<"$HDRS" \
-  || grep -qi '^set-cookie: fin.sid=.*Secure.*HttpOnly.*SameSite=Strict' <<<"$HDRS" \
-  || die "session cookie flags"
+# the login page gets a signed CSRF cookie, never a session
+grep -qi '^set-cookie: __Host-finance-tracker\.sid=' <<<"$HDRS" && die "the login page must not make a session"
+cookie_flags() { grep -i "^set-cookie: __Host-finance-tracker\.$1=" | grep -i 'Path=/' | grep -i 'HttpOnly' | grep -i 'Secure' | grep -qi 'SameSite=Strict'; }
+cookie_flags login <<<"$HDRS" || die "login cookie flags"
 ok "security headers and cookie flags"
 
 TOKEN="$(grep -o 'name="_csrf" value="[0-9a-f]*"' "$TMP/login.html" | head -1 | sed 's/.*value="//;s/"//')"
@@ -106,8 +107,10 @@ TOKEN="$(grep -o 'name="_csrf" value="[0-9a-f]*"' "$TMP/login.html" | head -1 | 
 [[ "$(code "${H[@]}" -b "$JAR" -c "$JAR" --data-urlencode "username=alice" --data-urlencode "password=nope" "$B/login")" == 403 ]] || die "POST without CSRF must be 403"
 [[ "$(code "${H[@]}" -b "$JAR" -c "$JAR" --data-urlencode "_csrf=$TOKEN" --data-urlencode "username=alice" --data-urlencode "password=nope" "$B/login")" == 401 ]] || die "wrong password must be 401"
 [[ "$(code "${H[@]}" -b "$JAR" -c "$JAR" --data-urlencode "_csrf=$TOKEN" --data-urlencode "username=bob" --data-urlencode "password=$PASS" "$B/login")" == 401 ]] || die "someone else's password must be 401"
-[[ "$(code "${H[@]}" -b "$JAR" -c "$JAR" --data-urlencode "_csrf=$TOKEN" --data-urlencode "username=alice" --data-urlencode "password=$PASS" "$B/login")" == 302 ]] || die "right password must redirect"
-ok "CSRF, wrong password, someone else's password, right password"
+SIGNIN="$(curl -s -o /dev/null -D - "${H[@]}" -b "$JAR" -c "$JAR" --data-urlencode "_csrf=$TOKEN" --data-urlencode "username=alice" --data-urlencode "password=$PASS" "$B/login")"
+grep -q '^HTTP/[0-9.]* 302' <<<"$SIGNIN" || die "right password must redirect"
+cookie_flags sid <<<"$SIGNIN" || die "session cookie flags"
+ok "CSRF, wrong password, someone else's password, right password, session cookie flags"
 
 for p in / /entries /budgets /categories /export /more "/?month=0000-01"; do
   [[ "$(code "${H[@]}" -b "$JAR" "$B$p")" == 200 ]] || die "GET $p"

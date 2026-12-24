@@ -1,18 +1,21 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { isSaving, type Activity, type Goal, type HouseholdRepo, type MoneyAccount, type MoveError } from '../db/repo.js';
-import { centsToInput, formatRate, parseAmount, parseBalance, parseRate, rateToInput } from '../money.js';
+import { isSaving, type Activity, type Goal, type HouseholdRepo, type MoneyAccount, type MoveError, type SavingsMove } from '../db/repo.js';
+import { centsToInput, formatRate, parseAmount, parseBalance, rateToInput } from '../money.js';
 import { REPEAT_OPTIONS, advance, scheduleFrom } from '../recurring.js';
 import { dayLabel, isDate, isMonth, monthName, monthShort } from '../months.js';
-import { isHtmx, notFound, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
+import { createUndoSigner } from '../undo.js';
+import { isHtmx, notFound, renderError, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
 import { celebrations } from './progress.js';
+import { debtsLocals, ordinal } from './debts.js';
+import { body, errorsFrom as fieldErrors, moneyField, rateField, str, type FieldErrors } from './form.js';
 
 const MSG = {
   kind: 'Choose Savings or Investment.',
   name: 'Enter a name (up to 40 characters).',
   duplicate: 'You already have an account with that name.',
   balance: 'Enter an amount like 2500 or 2,500.00.',
-  rate: 'Enter the APY as a percent, like 4.25 (or leave it empty).',
+  rate: 'Enter the yearly interest rate as a percent, like 4.25 (or leave it empty).',
   amount: 'Enter an amount like 50 or 50.00 (up to 100,000).',
   date: 'Pick a real date.',
   note: 'Keep the note under 200 characters.',
@@ -21,63 +24,33 @@ const MSG = {
   byMonth: 'Pick a month, or leave it empty.',
   goalName: 'Keep the name under 40 characters.',
   more_than_balance: "That's more than the account holds.",
+  needed_later: 'Money taken out later needs this: the account would go below zero. Change or delete that first.',
   no_change: "That's already the balance.",
   before_last_fix: 'You already entered a value on a later date. Use that date or a later one.',
   repeat: 'Pick how often it repeats.',
 } as const;
 
-type Errors = Partial<Record<string, string>>;
+type Errors = FieldErrors;
 
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-const body = (req: Request): Record<string, unknown> => (req.body ?? {}) as Record<string, unknown>;
-
-/** A zod field that runs one of the money parsers. */
-const parsed = (parse: (s: string) => number | null) =>
-  z.string().transform((s, ctx) => {
-    const v = parse(s);
-    if (v === null) {
-      ctx.addIssue({ code: 'custom', message: 'bad number' });
-      return z.NEVER;
-    }
-    return v;
-  });
-
-/** An empty rate field means 0 % (no interest). */
-const rateField = z.string().transform((s, ctx) => {
-  if (s.trim() === '') return 0;
-  const v = parseRate(s);
-  if (v === null) {
-    ctx.addIssue({ code: 'custom', message: 'bad rate' });
-    return z.NEVER;
-  }
-  return v;
-});
 
 const name = z.string().trim().min(1).max(40);
 const note = z.string().trim().max(200);
-const newAccountSchema = z.object({ kind: z.enum(['savings', 'investment']), name, balance: parsed(parseBalance), rate: rateField });
+const newAccountSchema = z.object({ kind: z.enum(['savings', 'investment']), name, balance: moneyField(parseBalance), rate: rateField });
 const editAccountSchema = z.object({ name, rate: rateField });
-const moveSchema = z.object({ amount: parsed(parseAmount), date: z.string().refine(isDate), note });
+const moveSchema = z.object({ amount: moneyField(parseAmount), date: z.string().refine(isDate), note });
 /** Add money can repeat ('' = not sent = never). */
 const addSchema = moveSchema.extend({ repeat: z.enum(['', 'never', 'monthly', 'weekly', 'biweekly']) });
-const balanceSchema = z.object({ balance: parsed(parseBalance), date: z.string().refine(isDate), note });
+const balanceSchema = z.object({ balance: moneyField(parseBalance), date: z.string().refine(isDate), note });
 const goalSchema = z.object({
   name: z.string().trim().max(40),
   accountId: z.coerce.number().int().positive(),
-  target: parsed(parseBalance).refine((c) => c > 0),
+  target: moneyField(parseBalance).refine((c) => c > 0),
   byMonth: z.string().refine((s) => s === '' || isMonth(s)),
 });
 
 /** Field name of the first zod issue on each field → its message. */
-function errorsFrom(issues: Array<{ path: PropertyKey[] }>, rename: Record<string, keyof typeof MSG> = {}): Errors {
-  const errors: Errors = {};
-  for (const i of issues) {
-    const f = String(i.path[0] ?? 'form');
-    const key = rename[f] ?? (f as keyof typeof MSG);
-    if (!errors[f]) errors[f] = MSG[key] ?? 'Check this field.';
-  }
-  return errors;
-}
+const errorsFrom = (issues: Array<{ path: PropertyKey[] }>, rename: Record<string, keyof typeof MSG> = {}): Errors =>
+  fieldErrors(MSG, issues, rename);
 
 /** How each kind of entry reads on an account's history, and which way it moved the balance. */
 function activityLine(a: Activity, accountId: number, kind: MoneyAccount['kind']): { label: string; sign: 1 | -1 } {
@@ -92,6 +65,7 @@ function activityLine(a: Activity, accountId: number, kind: MoneyAccount['kind']
         : { label: `Moved to ${a.toAccountName ?? 'another account'}`, sign: -1 };
     case 'payment': return { label: `Paid ${a.toAccountName ?? 'a debt'}`, sign: -1 };
     case 'income': return { label: a.categoryName ?? 'Income', sign: 1 };
+    case 'refund': return { label: `Refund · ${a.categoryName ?? 'Spending'}`, sign: 1 };
     default: return { label: a.categoryName ?? 'Spending', sign: -1 };
   }
 }
@@ -101,10 +75,14 @@ export function savingsLocals(ctx: RouteCtx, household: HouseholdRepo): Record<s
   const { repo } = ctx;
   const today = ctx.today();
   const o = repo.savingsOverview(today); // adds any interest due on the person's own accounts first
-  const goals = repo.listGoals(today).filter((g) => g.kind === 'save');
+  const allGoals = repo.listGoals(today);
+  const goals = allGoals.filter((g) => g.kind === 'save');
   return {
     ...o,
     goals,
+    // Cards & loans (each with its payoff goal)
+    ...debtsLocals(ctx, allGoals),
+    ordinal,
     // everyone sees the list; only totals, names and the viewer's own account
     shared: household.list(ctx.userId(), today),
     year: today.slice(0, 4),
@@ -123,6 +101,17 @@ export function savingsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
   const router = Router();
 
   const viewLocals = (): Record<string, unknown> => savingsLocals(ctx, household);
+  const undo = createUndoSigner(ctx.config.SESSION_SECRET, ctx.now);
+
+  /**
+   * After deleting (or undoing) a move: htmx closes the sheet, swaps in the refreshed Savings
+   * view and shows a toast (with Undo after a delete); a plain browser goes back to /savings.
+   */
+  const doneWithToast = (req: Request, res: Response, toast: Record<string, unknown>): void => {
+    if (!isHtmx(req)) return res.redirect(303, '/savings');
+    res.set({ 'HX-Trigger': 'closeSheet', 'HX-Retarget': '#savings-view', 'HX-Reswap': 'outerHTML' });
+    res.render('partials/savings-saved', { ...viewLocals(), toast });
+  };
 
   // The view is built only when it's sent: building it marks milestones as celebrated.
   const done = (req: Request, res: Response): void => {
@@ -131,7 +120,7 @@ export function savingsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
   };
 
   router.get('/savings', (_req, res) => {
-    res.render('savings', { title: 'Savings', tab: 'savings', ...viewLocals() });
+    res.render('savings', { title: 'Money', tab: 'savings', ...viewLocals() });
   });
 
   // ---------- accounts ----------
@@ -199,6 +188,7 @@ export function savingsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
       tab: 'savings',
       a: detail ?? a,
       history,
+      depositRules: repo.activeDepositRules(a.id),
       formatRate,
       yearlyCents: a.kind === 'savings' && a.aprBp > 0 && a.balanceCents > 0 ? Math.round((a.balanceCents * a.aprBp) / 10_000) : 0,
     });
@@ -257,15 +247,16 @@ export function savingsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
   // ---------- money in / out ----------
 
   type Dir = 'add' | 'take';
-  const moveForm = (a: MoneyAccount, dir: Dir, values: Record<string, string>, errors: Errors): Record<string, unknown> => ({
-    title: dir === 'add' ? `Add to ${a.name}` : `Take out of ${a.name}`,
+  const moveForm = (a: MoneyAccount, dir: Dir, values: Record<string, string>, errors: Errors, move?: SavingsMove): Record<string, unknown> => ({
+    title: move ? (dir === 'add' ? 'Edit money added' : 'Edit money taken out') : dir === 'add' ? `Add to ${a.name}` : `Take out of ${a.name}`,
     tab: 'savings',
     a,
     dir,
-    action: `/savings/accounts/${a.id}/${dir}`,
+    action: move ? `/savings/moves/${move.id}` : `/savings/accounts/${a.id}/${dir}`,
     values,
     errors,
     repeatOptions: REPEAT_OPTIONS,
+    moveId: move?.id ?? null,
   });
 
   for (const dir of ['add', 'take'] as const) {
@@ -298,6 +289,81 @@ export function savingsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
       done(req, res);
     });
   }
+
+  // ---------- correct or delete money added / taken out ----------
+
+  /** This person's deposit or withdrawal from :id, with its account, or a 404. */
+  const moveOr404 = (req: Request, res: Response): { m: SavingsMove; a: MoneyAccount } | undefined => {
+    const id = Number(req.params['id']);
+    const m = Number.isInteger(id) ? repo.getMove(id) : undefined;
+    const a = m ? repo.getAccount(m.accountId, ctx.today()) : undefined;
+    if (!m || !a) {
+      notFound(res, 'entry');
+      return undefined;
+    }
+    return { m, a };
+  };
+  const dirOf = (m: SavingsMove): Dir => (m.kind === 'deposit' ? 'add' : 'take');
+
+  // (before /savings/moves/:id, which would take 'undo' for an id)
+  router.post('/savings/moves/undo', (req, res) => {
+    const ticket = undo.verify(body(req)['token'], ctx.userId());
+    if (!ticket || !repo.restoreMove(ticket.entry, ticket.nonce, ctx.today())) {
+      if (isHtmx(req)) {
+        res.status(400).set({ 'HX-Retarget': '#toast', 'HX-Reswap': 'innerHTML' })
+          .render('partials/toast', { message: "Couldn't undo that." });
+      } else {
+        renderError(res, 400, "Couldn't undo", 'That undo has expired, was already used, or the account no longer has the money.');
+      }
+      return;
+    }
+    doneWithToast(req, res, { message: `Restored · ${ctx.money(ticket.entry.amountCents)}` });
+  });
+
+  router.get('/savings/moves/:id/edit', (req, res) => {
+    const found = moveOr404(req, res);
+    if (!found) return;
+    const { m, a } = found;
+    renderSheet(req, res, 'saving-move-form', moveForm(a, dirOf(m), { amount: centsToInput(m.amountCents), date: m.date, note: m.note, repeat: '' }, {}, m));
+  });
+
+  router.post('/savings/moves/:id', (req, res) => {
+    const found = moveOr404(req, res);
+    if (!found) return;
+    const { m, a } = found;
+    const b = body(req);
+    const values = { amount: str(b['amount']), date: str(b['date']), note: str(b['note']), repeat: '' };
+    const p = moveSchema.safeParse(values);
+    if (!p.success) return sheetFail(req, res, 'saving-move-form', moveForm(a, dirOf(m), values, errorsFrom(p.error.issues), m));
+    const r = repo.updateMove(m.id, { amountCents: p.data.amount, date: p.data.date, note: p.data.note }, ctx.today());
+    if (!r.ok) {
+      const errors = r.error === 'more_than_balance'
+        ? { amount: m.kind === 'deposit' ? MSG.needed_later : MSG.more_than_balance }
+        : moveErrors(r.error);
+      return sheetFail(req, res, 'saving-move-form', moveForm(a, dirOf(m), values, errors, m));
+    }
+    done(req, res);
+  });
+
+  /** Without JavaScript a delete asks first (there's no Undo toast to catch a slip). */
+  router.get('/savings/moves/:id/delete', (req, res) => {
+    const found = moveOr404(req, res);
+    if (!found) return;
+    renderSheet(req, res, 'saving-move-delete', { title: 'Delete this?', tab: 'savings', m: found.m, a: found.a });
+  });
+
+  /** Deletes straight away; htmx gets a toast with Undo. Refused when later withdrawals need the money. */
+  router.post('/savings/moves/:id/delete', (req, res) => {
+    const found = moveOr404(req, res);
+    if (!found) return;
+    const { m, a } = found;
+    const r = repo.deleteMoveForUndo(m.id, ctx.today());
+    if (!r.ok) {
+      const values = { amount: centsToInput(m.amountCents), date: m.date, note: m.note, repeat: '' };
+      return sheetFail(req, res, 'saving-move-form', moveForm(a, dirOf(m), values, { form: MSG.needed_later }, m));
+    }
+    doneWithToast(req, res, { message: 'Deleted', undoToken: undo.sign(ctx.userId(), r.entry), undoAction: '/savings/moves/undo' });
+  });
 
   const moveErrors = (e: MoveError): Errors =>
     e === 'more_than_balance' ? { amount: MSG.more_than_balance }
@@ -398,6 +464,21 @@ export function savingsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
     const r = repo.updateGoal(g.id, { name: p.data.name, targetCents: p.data.target, byMonth: p.data.byMonth || null });
     if (!r.ok) return sheetFail(req, res, 'goal-form', goalForm(values, { target: MSG.target }, g));
     done(req, res);
+  });
+
+  /** Deleting a goal asks first (there's no undo). */
+  router.get('/savings/goals/:id/delete', (req, res) => {
+    const g = goalOr404(req, res);
+    if (!g) return;
+    renderSheet(req, res, 'confirm-delete', {
+      title: `Delete ${g.name ? `“${g.name}”` : 'this goal'}?`,
+      tab: 'savings',
+      note: `Only the goal goes: ${g.accountName} and the money in it stay as they are. Its goal badges go too.`,
+      action: `/savings/goals/${g.id}/delete`,
+      target: '#savings-view',
+      button: 'Delete goal',
+      keepHref: `/savings/goals/${g.id}/edit`,
+    });
   });
 
   router.post('/savings/goals/:id/delete', (req, res) => {

@@ -22,11 +22,10 @@ import {
   type Streak,
 } from '../habits.js';
 import { parseAmount } from '../money.js';
-import { monthLabel, monthName, nextMonth, prevMonth, shiftDay, shortDate, todayIn, type Month } from '../months.js';
-import { daysInMonth } from '../recurring.js';
+import { lastDayOf, monthLabel, monthName, nextMonth, prevMonth, shiftDay, shortDate, todayIn, type Month } from '../months.js';
 import { isHtmx, notFound, renderSheet, safeBack, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
+import { body, str, type FieldErrors } from './form.js';
 
-const lastDay = (m: Month): string => `${m}-${String(daysInMonth(m)).padStart(2, '0')}`;
 /** The month a badge code is about ('under-budget-2026-11' → '2026-11'), or null. */
 const periodOf = (code: string): Month | null => /-(\d{4}-\d{2})$/.exec(code)?.[1] ?? null;
 const recapKey = (m: Month): string => `seen:recap:${m}`;
@@ -155,7 +154,7 @@ export function progressRouter(ctx: RouteCtx, board: StreakBoardRepo): Router {
   const router = Router();
 
   /** The "Start a challenge" sheet's locals. */
-  const challengeForm = (values: Record<string, string>, errors: Partial<Record<string, string>>): Record<string, unknown> => {
+  const challengeForm = (values: Record<string, string>, errors: FieldErrors): Record<string, unknown> => {
     const left = daysLeftInWeek(ctx.today());
     return {
       title: 'Start a challenge',
@@ -178,7 +177,7 @@ export function progressRouter(ctx: RouteCtx, board: StreakBoardRepo): Router {
     const activity = repo.activityDates(today);
     const activeDays = new Set(activity);
     const streak = streakInfo(activity, today);
-    const spent = new Set(repo.spentDates(`${month}-01`, lastDay(month)));
+    const spent = new Set(repo.spentDates(`${month}-01`, lastDayOf(month)));
     const spentThisMonth = month === thisMonth ? spent : new Set(repo.spentDates(`${thisMonth}-01`, today));
     const names = repo.badgeNames();
     const earned = repo.listBadges();
@@ -224,10 +223,9 @@ export function progressRouter(ctx: RouteCtx, board: StreakBoardRepo): Router {
   });
 
   router.post('/challenges', (req, res) => {
-    const b = (req.body ?? {}) as Record<string, unknown>;
-    const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+    const b = body(req);
     const values = { kind: str(b['kind']), categoryId: str(b['categoryId']), amount: str(b['amount']), days: str(b['days']) };
-    const fail = (errors: Partial<Record<string, string>>): void => sheetFail(req, res, 'challenge-form', challengeForm(values, errors));
+    const fail = (errors: FieldErrors): void => sheetFail(req, res, 'challenge-form', challengeForm(values, errors));
     const p = challengeSchema.safeParse(values);
     if (!p.success) return fail({ kind: MSG.kind });
     const kind: ChallengeKind = p.data.kind;
@@ -295,7 +293,7 @@ export function progressRouter(ctx: RouteCtx, board: StreakBoardRepo): Router {
     const prevSpentCents = repo.monthTotals(prevMonth(month)).spentCents;
     const savedCents = repo.savedInMonth(month);
     const activity = repo.activityDates(today);
-    const spent = new Set(repo.spentDates(`${month}-01`, lastDay(month)));
+    const spent = new Set(repo.spentDates(`${month}-01`, lastDayOf(month)));
     const names = repo.badgeNames();
     repo.mark(recapKey(month));
     res.render('recap', {
@@ -312,7 +310,7 @@ export function progressRouter(ctx: RouteCtx, board: StreakBoardRepo): Router {
       prevSpentCents,
       ...recapMath({ incomeCents: totals.incomeCents, spentCents: totals.spentCents, savedCents, prevSpentCents }),
       biggest: repo.spendingByCategory(month)[0] ?? null,
-      noSpendDays: countNoSpend(month, spent, new Set(activity), lastDay(month)),
+      noSpendDays: countNoSpend(month, spent, new Set(activity), lastDayOf(month)),
       longestStreak: longestInMonth(activity, month, today),
       badges: repo.listBadges()
         .filter((b) => (periodOf(b.code) ?? b.earnedOn.slice(0, 7)) === month)

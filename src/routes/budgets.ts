@@ -4,6 +4,7 @@ import { budgetStatus, type BudgetRow, type BudgetStatus } from '../db/repo.js';
 import { centsToInput, parseAmount } from '../money.js';
 import { isMonth, monthLabel, nextMonth, prevMonth, type Month } from '../months.js';
 import { isHtmx, notFound, renderError, type RouteCtx } from './ctx.js';
+import { body as formBody } from './form.js';
 
 const LIMIT_ERROR = 'Enter an amount like 400 (up to 100,000).';
 
@@ -31,8 +32,6 @@ export interface RowVM extends BudgetRow {
   carryLine: string;
   /** "Applies from December 2026 on" when the limit was set in the shown month, else ''. */
   fromHint: string;
-  /** Rollover is on for the shown month. */
-  rolloverOn: boolean;
   /** "December 2026": the month a saved limit applies from. */
   monthTitle: string;
 }
@@ -59,7 +58,6 @@ export function budgetsRouter(ctx: RouteCtx): Router {
       usedPct: r.ratio === null ? 0 : Math.round(r.ratio * 100),
       carryLine: r.limitCents !== null && r.carryCents > 0 ? `Limit ${money(r.limitCents)} + ${money(r.carryCents)} from last month` : '',
       fromHint: r.limitCents !== null && r.limitFrom === month ? `Applies from ${monthLabel(month)} on` : '',
-      rolloverOn: r.rolloverFrom !== null && r.rolloverFrom <= month,
       monthTitle: monthLabel(month) };
   }
 
@@ -119,8 +117,7 @@ export function budgetsRouter(ctx: RouteCtx): Router {
   });
 
   router.post('/budgets', (req, res) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const parsed = postSchema.safeParse(body);
+    const parsed = postSchema.safeParse(formBody(req));
     if (!parsed.success) {
       renderError(res, 400, 'Something is off', "That didn't look right. Go back and try again.");
       return;
@@ -139,7 +136,7 @@ export function budgetsRouter(ctx: RouteCtx): Router {
       if (cents === null) {
         const r = rowOr404(res, month, categoryId) ?? present({
           categoryId, name: cat.name, color: cat.color, archived: cat.archived, spentCents: 0, limitCents: null,
-          limitFrom: null, carryCents: 0, availableCents: null, rolloverFrom: null, ratio: null, status: 'none',
+          limitFrom: null, carryCents: 0, availableCents: null, rolloverFrom: null, rolloverOn: false, ratio: null, status: 'none',
         }, month);
         if (res.headersSent) return;
         res.status(400);
@@ -153,12 +150,12 @@ export function budgetsRouter(ctx: RouteCtx): Router {
         }
         return;
       }
-      // the rollover box shows unticked in months before rollover starts, so an unticked box
-      // only turns rollover off when it was on for the shown month
-      const rolloverFrom = repo.budgetProgress(month).find((r) => r.categoryId === categoryId)?.rolloverFrom ?? null;
+      // The box shows whether rollover is on in the shown month: only a change to it counts.
+      // Unticking ends rollover from the shown month on; earlier months keep what they carried.
+      const wasOn = repo.budgetProgress(month).find((r) => r.categoryId === categoryId)?.rolloverOn ?? false;
       repo.setBudget(categoryId, month, cents);
-      if (rollover === '1') repo.setRollover(categoryId, month);
-      else if (rolloverFrom !== null && rolloverFrom <= month) repo.setRollover(categoryId, null);
+      if (rollover === '1' && !wasOn) repo.setRollover(categoryId, month, true);
+      else if (rollover !== '1' && wasOn) repo.setRollover(categoryId, month, false);
     }
 
     if (isHtmx(req)) res.render('partials/budgets-view', { ...viewLocals(month), editId: 0, error: '' });

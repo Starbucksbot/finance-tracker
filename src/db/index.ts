@@ -1,10 +1,14 @@
 import Database from 'better-sqlite3';
-import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export type Db = Database.Database;
 
-/** Ordered migrations. Index + 1 == PRAGMA user_version after it ran. Append only. */
+/**
+ * Ordered migrations. Index + 1 == PRAGMA user_version after it ran. Append only, and every
+ * migration here is frozen: a database that already ran one never runs it again, so an edit
+ * would silently never reach it. Any later change is a new migration at the end.
+ */
 export function loadMigrations(): string[] {
   return [
     // 1: categories, entries, budgets (the first release; later migrations rebuild these)
@@ -222,7 +226,7 @@ CREATE TABLE budgets (
      CREATE UNIQUE INDEX entries_interest_once ON entries(account_id, substr(date, 1, 7)) WHERE kind = 'interest';`,
 
     // 8: repeating entries, habits (check-ins, badges), shared household goals and Android push.
-    // Not deployed yet: later build steps may amend this migration instead of adding a 9th.
+    // Frozen: never edit; a change is a new migration at the end.
     `CREATE TABLE recurring (
        id           INTEGER PRIMARY KEY,
        user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -327,7 +331,7 @@ CREATE TABLE budgets (
     // 9: standing budgets (a limit holds from its month on; a NULL limit ends it), rollover,
     // split entries, CSV import (rules, saved column mappings, preview batches), weekly
     // challenges and the opt-in streak board.
-    // Not deployed yet: later build steps may amend this migration instead of adding a 10th.
+    // Frozen: never edit; a change is a new migration at the end.
     `CREATE TABLE budgets_new (
        category_id  INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
        month        TEXT NOT NULL CHECK (month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
@@ -451,24 +455,136 @@ CREATE TABLE budgets (
 
      -- opt-in: show my streak on the household streak board
      ALTER TABLE users ADD COLUMN share_streak INTEGER NOT NULL DEFAULT 0 CHECK (share_streak IN (0, 1));`,
+
+    // 10: refunds (money back on a purchase: an expense category, lowers that category's
+    // spending; not income), entries marked as imported (they don't count as activity for the
+    // streak), each account's rate history (interest redone after a back-dated change uses the
+    // rate that applied that month), an end month for a category's rollover, and card/loan
+    // payments that don't come from one of the app's accounts (account_id NULL), and the entry a
+    // repeating rule was set up from.
+    // Frozen: never edit; a change is a new migration at the end (11).
+    `CREATE TABLE entries_new (
+       id            INTEGER PRIMARY KEY,
+       user_id       INTEGER REFERENCES users(id) ON DELETE CASCADE, -- NULL only for data from before accounts
+       kind          TEXT NOT NULL CHECK (kind IN ('expense','income','refund','payment','transfer','adjust','interest',
+                                                   'deposit','withdrawal')),
+       date          TEXT NOT NULL CHECK (date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+       -- always above zero, except a balance fix, which is the signed difference
+       amount_cents  INTEGER NOT NULL CHECK (CASE WHEN kind = 'adjust' THEN amount_cents <> 0 ELSE amount_cents > 0 END
+                                             AND abs(amount_cents) <= 100000000000),
+       category_id   INTEGER REFERENCES categories(id) ON DELETE RESTRICT,
+       account_id    INTEGER REFERENCES accounts(id) ON DELETE RESTRICT, -- paid from / paid into / fixed
+       to_account_id INTEGER REFERENCES accounts(id) ON DELETE RESTRICT, -- debt paid / money moved to
+       note          TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 200),
+       created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+       updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+       recurring_id  INTEGER REFERENCES recurring(id) ON DELETE SET NULL,
+       split_id      TEXT CHECK (split_id IS NULL OR length(split_id) BETWEEN 1 AND 64),
+       import_hash   TEXT CHECK (import_hash IS NULL OR length(import_hash) BETWEEN 1 AND 128),
+       -- made by a bank CSV import (with or without a hash): not something the person logged by hand
+       imported      INTEGER NOT NULL DEFAULT 0 CHECK (imported IN (0, 1)),
+       CHECK ((kind IN ('expense','income','refund')) = (category_id IS NOT NULL)),
+       -- a payment may come from outside the app's accounts (account_id NULL: "just paid")
+       CHECK (kind IN ('expense','income','refund','payment') OR account_id IS NOT NULL),
+       CHECK ((kind IN ('payment','transfer')) = (to_account_id IS NOT NULL)),
+       CHECK (to_account_id IS NULL OR to_account_id <> account_id)
+     );
+     INSERT INTO entries_new (id, user_id, kind, date, amount_cents, category_id, account_id, to_account_id,
+                              note, created_at, updated_at, recurring_id, split_id, import_hash, imported)
+       SELECT id, user_id, kind, date, amount_cents, category_id, account_id, to_account_id,
+              note, created_at, updated_at, recurring_id, split_id, import_hash, import_hash IS NOT NULL FROM entries;
+     DROP TABLE entries;
+     ALTER TABLE entries_new RENAME TO entries;
+     CREATE INDEX entries_date ON entries(date);
+     CREATE INDEX entries_cat_date ON entries(category_id, date);
+     CREATE INDEX entries_user_date ON entries(user_id, date);
+     CREATE INDEX entries_account ON entries(account_id, date);
+     CREATE INDEX entries_to_account ON entries(to_account_id, date);
+     CREATE UNIQUE INDEX entries_interest_once ON entries(account_id, substr(date, 1, 7)) WHERE kind = 'interest';
+     CREATE INDEX entries_recurring ON entries(recurring_id);
+     CREATE INDEX entries_split ON entries(split_id) WHERE split_id IS NOT NULL;
+     CREATE UNIQUE INDEX entries_import_hash ON entries(user_id, import_hash) WHERE import_hash IS NOT NULL;
+
+     -- the yearly rate (APR/APY) an account had from a month on: interest added on the 1st of a
+     -- month uses the row with the greatest from_month at or before it (the earliest row before that)
+     CREATE TABLE account_rates (
+       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+       from_month TEXT NOT NULL CHECK (from_month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+       apr_bp     INTEGER NOT NULL CHECK (apr_bp BETWEEN 0 AND 10000),
+       PRIMARY KEY (account_id, from_month)
+     );
+     -- what's known about the accounts already there: the rate they have now, since they were made
+     INSERT INTO account_rates (account_id, from_month, apr_bp)
+       SELECT id, min(interest_through, substr(created_at, 1, 7)), apr_bp FROM accounts;
+
+     -- rollover is off again from this month on (NULL = no end)
+     ALTER TABLE categories ADD COLUMN rollover_until TEXT
+       CHECK (rollover_until IS NULL OR rollover_until GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]');
+
+     -- the hand-entered entry a repeating rule was set up from (its first occurrence; the rule
+     -- starts at the next one): the Home daily amount sets it aside as a bill, like the repeats
+     ALTER TABLE recurring ADD COLUMN first_entry_id INTEGER REFERENCES entries(id) ON DELETE SET NULL;`,
   ];
+}
+
+/**
+ * The database can't be brought to this build's version. Nothing was changed: each migration
+ * runs in its own transaction and a newer database is never touched.
+ * `kind`: 'newer' = the database was upgraded by a newer build; 'failed' = a migration failed.
+ */
+export class DatabaseVersionError extends Error {
+  constructor(
+    readonly kind: 'newer' | 'failed',
+    readonly dbVersion: number,
+    readonly knownVersion: number,
+    message: string,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = 'DatabaseVersionError';
+  }
 }
 
 export function migrate(db: Db, migrations: string[] = loadMigrations()): void {
   const current = db.pragma('user_version', { simple: true }) as number;
-  if (current >= migrations.length) return;
+  if (current > migrations.length) {
+    throw new DatabaseVersionError(
+      'newer',
+      current,
+      migrations.length,
+      `This database was upgraded by a newer version of the app (database v${current}; this version knows up to ` +
+        `v${migrations.length}). Nothing was changed. Run the newer version again, or restore the copy saved ` +
+        // A copy is named after the version it was upgraded TO (one update can jump several), so
+        // the one this build can run is the lowest-numbered copy above what it knows.
+        `before that upgrade: of the data/backups/finance-pre-v<N>-*.db files with N from v${migrations.length + 1} to ` +
+        `v${current}, the one with the lowest N (README → Undo an update).`,
+    );
+  }
+  if (current === migrations.length) return;
   // Table rebuilds need foreign keys off (it can't change inside a transaction).
   const fkWasOn = db.pragma('foreign_keys', { simple: true }) === 1;
   db.pragma('foreign_keys = OFF');
   try {
     for (let v = current; v < migrations.length; v++) {
       const sql = migrations[v] as string;
-      db.transaction(() => {
-        db.exec(sql);
-        const broken = db.pragma('foreign_key_check') as unknown[];
-        if (broken.length > 0) throw new Error(`migration ${v + 1} broke ${broken.length} foreign key(s)`);
-        db.pragma(`user_version = ${v + 1}`);
-      })();
+      try {
+        db.transaction(() => {
+          db.exec(sql);
+          const broken = db.pragma('foreign_key_check') as unknown[];
+          if (broken.length > 0) throw new Error(`migration ${v + 1} broke ${broken.length} foreign key(s)`);
+          db.pragma(`user_version = ${v + 1}`);
+        })();
+      } catch (err) {
+        throw new DatabaseVersionError(
+          'failed',
+          v,
+          migrations.length,
+          `Upgrading the database to v${v + 1} failed: ${err instanceof Error ? err.message : String(err)}. ` +
+            `The database was left at v${v}; that step changed nothing. Go back to the previous version of the app ` +
+            '(README → Undo an update).',
+          { cause: err },
+        );
+      }
     }
   } finally {
     if (fkWasOn) db.pragma('foreign_keys = ON');
@@ -503,9 +619,10 @@ function snapshotBeforeMigrating(db: Db, migrations: string[], opts: OpenOptions
     for (const f of [partial, `${partial}-journal`]) rmSync(f, { force: true });
   };
   try {
-    mkdirSync(opts.snapshotDir, { recursive: true });
+    mkdirSync(opts.snapshotDir, { recursive: true, mode: 0o700 });
     clearPartial(); // left by a copy that was cut short
     db.prepare('VACUUM INTO ?').run(partial); // a consistent, compact copy
+    chmodSync(partial, 0o600);
     renameSync(partial, file);
   } catch (err) {
     try { clearPartial(); } catch { /* the original error matters more */ }
@@ -521,12 +638,27 @@ function snapshotBeforeMigrating(db: Db, migrations: string[], opts: OpenOptions
   return file;
 }
 
+/** Owner-only modes for the database and its WAL files (best effort: never stops the app). */
+function restrictFiles(path: string): void {
+  for (const f of [path, `${path}-wal`, `${path}-shm`]) {
+    try {
+      if (existsSync(f)) chmodSync(f, 0o600);
+    } catch {
+      /* not our file (e.g. a read-only mount): the umask in main.ts still covers new files */
+    }
+  }
+}
+
 export function openDb(path: string, opts: OpenOptions = {}): Db {
-  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
+  if (path !== ':memory:') restrictFiles(path);
   // The user tool can run while the app is up (docker compose exec); wait instead of failing.
   db.pragma('busy_timeout = 5000');
+  // Deleted rows (a bank file's text once it's imported or dropped) are overwritten, not left in
+  // free pages that the nightly backups would copy.
+  db.pragma('secure_delete = ON');
   const migrations = loadMigrations();
   if (path !== ':memory:') snapshotBeforeMigrating(db, migrations, opts);
   migrate(db, migrations);

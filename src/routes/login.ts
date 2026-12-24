@@ -2,6 +2,9 @@ import { Router, type Request, type Response } from 'express';
 import type { AuthRepo } from '../db/repo.js';
 import {
   CHOOSE_PASSWORD_PATH,
+  clearSessionCookie,
+  type CookieNames,
+  USERNAME_RE,
   loginLimiters,
   newCsrfToken,
   normalizeUsername,
@@ -14,22 +17,27 @@ interface Deps {
   authRepo: AuthRepo;
   log: (msg: string) => void;
   failDelayMs: number;
+  cookies: CookieNames;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** Usernames go to the log only if they're plausible, never what someone pasted in. */
-const logName = (v: string): string => (/^[a-z0-9._-]{1,32}$/.test(v) ? v : '?');
-
-export function loginRouter({ authRepo, log, failDelayMs }: Deps): Router {
+export function loginRouter({ authRepo, log, failDelayMs, cookies }: Deps): Router {
   const router = Router();
+
+  /**
+   * What the log shows for a failed sign-in: the name only if it is a real account. Anything
+   * else (a typo, a bot's guess, or a password typed into the name box) is logged as `?`.
+   */
+  const logName = (name: string): string =>
+    USERNAME_RE.test(name) && authRepo.getUserByUsername(name) ? name : '?';
 
   const renderLogin = (req: Request, res: Response, status: number, error?: string): void => {
     res.status(status).render('login', {
       title: 'Sign in',
       error: error ?? '',
       username: normalizeUsername((req.body as Record<string, unknown> | undefined)?.['username']).slice(0, 32),
-      csrf: req.session.csrf ?? '',
+      csrf: res.locals.csrf ?? '',
     });
   };
 
@@ -60,6 +68,7 @@ export function loginRouter({ authRepo, log, failDelayMs }: Deps): Router {
           req.session.csrf = newCsrfToken();
           req.session.save((saveErr) => {
             if (saveErr) return next(saveErr);
+            res.clearCookie(cookies.login, { path: '/', httpOnly: true, sameSite: 'strict', secure: cookies.secure });
             log(`login ok user=${user.username} ip=${req.ip}`);
             res.redirect(302, user.mustChangePassword ? CHOOSE_PASSWORD_PATH : '/');
           });
@@ -76,7 +85,7 @@ export function loginRouter({ authRepo, log, failDelayMs }: Deps): Router {
     if (userId !== undefined && pushEndpoint) authRepo.removePushSubscription(userId, pushEndpoint);
     req.session.destroy((err) => {
       if (err) return next(err);
-      res.clearCookie('fin.sid');
+      clearSessionCookie(res, cookies);
       res.redirect(302, '/login');
     });
   });

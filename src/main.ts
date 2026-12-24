@@ -1,8 +1,12 @@
 import { createApp } from './app.js';
-import { startBackups } from './backup.js';
+import { backupProblem, startBackups } from './backup.js';
 import { loadConfig, type Config } from './config.js';
-import { openDb, type Db } from './db/index.js';
+import { DatabaseVersionError, openDb, type Db } from './db/index.js';
 import { createNotifier } from './notifier.js';
+
+// Everything the app creates (database, its -wal/-shm files, backups, snapshots) is readable by
+// its own user only: the files hold everyone's money data and password hashes.
+process.umask(0o077);
 
 /** How long a stop may take before we exit anyway (Docker sends SIGKILL after 10 s). */
 const SHUTDOWN_TIMEOUT_MS = 8000;
@@ -23,6 +27,8 @@ let db: Db;
 try {
   db = openDb(config.DB_PATH, { snapshotDir: config.BACKUP_DIR });
 } catch (err) {
+  // A version problem is not a permissions problem: chown won't help, going back (or forward) will.
+  if (err instanceof DatabaseVersionError) fail(err.message);
   const e = err as NodeJS.ErrnoException;
   const hint = /EACCES|EPERM|CANTOPEN|READONLY|IOERR|FULL/.test(`${e.code ?? ''} ${e.message}`)
     ? `\n  The app runs as user id 1000 and needs to write to ${config.DB_PATH} and ${config.BACKUP_DIR}.` +
@@ -46,11 +52,12 @@ const backups = startBackups({
   keep: config.BACKUP_KEEP,
   hourUtc: config.BACKUP_HOUR_UTC,
   log: (m) => console.log(m),
+  logError: (m) => console.error(m),
 });
 // Push notifications: every 5 minutes (repeating entries, badges, reminders, alerts).
 const notifier = createNotifier({ db, config, log: (m) => console.log(m) });
 notifier.start();
-const app = createApp({ config, db, notifier });
+const app = createApp({ config, db, notifier, backupProblem: () => backupProblem(backups.status, new Date()) });
 const server = app.listen(config.PORT, () => {
   console.log(`finance-tracker listening on :${config.PORT} (${config.NODE_ENV})`);
 });

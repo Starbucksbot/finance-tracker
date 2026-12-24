@@ -62,7 +62,9 @@ const snapshot = (db: Database.Database) => ({
   entries: db.prepare(`SELECT id, user_id, kind, date, amount_cents, category_id, account_id, to_account_id, note,
                               created_at, updated_at, recurring_id FROM entries ORDER BY id`).all(),
   goals: db.prepare('SELECT * FROM goals ORDER BY id').all(),
-  recurring: db.prepare('SELECT * FROM recurring ORDER BY id').all(),
+  // (migration 10 adds first_entry_id, NULL for rules made before it)
+  recurring: db.prepare(`SELECT id, user_id, kind, amount_cents, category_id, account_id, note, cadence, day, next_date, paused, created_at
+                         FROM recurring ORDER BY id`).all(),
   checkins: db.prepare('SELECT * FROM checkins').all(),
   badges: db.prepare('SELECT * FROM badges').all(),
   household_goals: db.prepare('SELECT * FROM household_goals').all(),
@@ -87,8 +89,8 @@ function setup() {
 describe('migration 9', () => {
   it('a fresh database has every new table and column', () => {
     const db = openDb(':memory:');
-    expect(loadMigrations()).toHaveLength(9);
-    expect(db.pragma('user_version', { simple: true })).toBe(9);
+    expect(loadMigrations().length).toBeGreaterThanOrEqual(9);
+    expect(db.pragma('user_version', { simple: true })).toBe(loadMigrations().length);
     expect(tables(db)).toEqual(expect.arrayContaining([...NEW_TABLES, 'budgets']));
     expect(columns(db, 'categories')).toContain('rollover_from');
     expect(columns(db, 'entries')).toEqual(expect.arrayContaining(['split_id', 'import_hash', 'recurring_id']));
@@ -104,8 +106,9 @@ describe('migration 9', () => {
     const budgetsBefore = budgetRows(db);
     migrate(db);
     db.pragma('foreign_keys = ON');
-    expect(db.pragma('user_version', { simple: true })).toBe(9);
+    expect(db.pragma('user_version', { simple: true })).toBe(loadMigrations().length);
     expect(snapshot(db)).toEqual(before);
+    expect(db.prepare('SELECT COUNT(*) FROM recurring WHERE first_entry_id IS NOT NULL').pluck().get()).toBe(0);
     expect(before.entries).toHaveLength(7);
     expect(db.prepare('SELECT COUNT(*) AS n FROM categories WHERE rollover_from IS NOT NULL').get()).toEqual({ n: 0 });
     expect(db.prepare('SELECT COUNT(*) AS n FROM entries WHERE split_id IS NOT NULL OR import_hash IS NOT NULL').get()).toEqual({ n: 0 });
@@ -177,9 +180,9 @@ describe('migration 9', () => {
       old.prepare("INSERT INTO users (username, display_name, password_hash) VALUES ('me', 'Me', 'h')").run();
       old.close();
       const db = openDb(file, { snapshotDir: dir, today: '2026-12-22' });
-      expect(db.pragma('user_version', { simple: true })).toBe(9);
+      expect(db.pragma('user_version', { simple: true })).toBe(loadMigrations().length);
       expect(db.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 1 });
-      expect(existsSync(join(dir, 'finance-pre-v9-2026-12-22.db'))).toBe(true);
+      expect(existsSync(join(dir, `finance-pre-v${loadMigrations().length}-2026-12-22.db`))).toBe(true);
       db.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });

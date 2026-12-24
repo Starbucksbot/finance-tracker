@@ -6,10 +6,10 @@
   <a class="row" href="<%= href %>" hx-get="<%= href %>" hx-target="#sheet-body">
     <span class="av cat-<%= e.categoryId %>" aria-hidden="true"><%= Array.from(e.categoryName)[0].toUpperCase() %></span>
     <span class="row-text">
-      <strong><%= e.categoryName %><% if (e.recurringId) { %><%- include('repeat-icon') %><% } %><% if (tagged) { %> <span class="split-tag">Split</span><% } %></strong>
-      <% if (e.note) { %><small><%= e.note %></small><% } %>
+      <strong><%= e.categoryName %><% if (e.recurringId) { %><%- include('repeat-icon') %><% } %><% if (tagged) { %> <span class="split-tag">Split</span><% } %><% if (e.categoryKind === 'refund') { %> <span class="split-tag">Refund</span><% } %></strong>
+      <% if (e.note || e.accountName) { %><small><%= [e.note, e.accountName].filter(Boolean).join(' · ') %></small><% } %>
     </span>
-    <% const inc = e.categoryKind === 'income'; %>
+    <% const inc = e.categoryKind === 'income' || e.categoryKind === 'refund'; %>
     <span class="amt<%= inc ? ' inc' : '' %>"><%= inc ? '+' : '' %><%= money(e.amountCents) %></span>
   </a>
 <% }; %>

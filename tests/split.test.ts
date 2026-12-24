@@ -260,7 +260,7 @@ describe('split: parts afterwards', () => {
   it('CSV export has one row per part', async () => {
     const { get } = await withSplit();
     const csv = (await get('/export.csv?from=2026-03&to=2026-03')).text;
-    expect(csv).toBe('date,type,category,amount,note\r\n2026-03-14,expense,Groceries,60.00,Costco run\r\n2026-03-14,expense,Shopping,25.00,Costco run\r\n');
+    expect(csv).toBe('date,type,category,amount,note,account\r\n2026-03-14,expense,Groceries,60.00,Costco run,\r\n2026-03-14,expense,Shopping,25.00,Costco run,\r\n');
   });
 
   it('counts as activity for the streak like any entry', async () => {

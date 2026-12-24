@@ -1,0 +1,15 @@
+<div class="sheet-head">
+  <h2><%= title %></h2>
+  <a class="icon-btn" href="/savings/debts/<%= e.debtId %>" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<div class="sumcard">
+  <strong><%= money(e.amountCents) %></strong>
+  <span><%= e.kind === 'payment' ? 'Payment to ' + e.debtName + (e.fromName ? ' from ' + e.fromName : '') : 'Interest on ' + e.debtName %> · <%= when %><%= e.note ? ' · ' + e.note : '' %></span>
+</div>
+<p class="note">Deleting it <%= e.kind === 'payment' ? 'puts it back on what you owe' + (e.fromName ? ' and back into ' + e.fromName : '') : 'takes it off what you owe' %>. This can't be undone, but you can enter it again.</p>
+<form method="post" action="/savings/debt-entries/<%= e.id %>/delete" hx-post="/savings/debt-entries/<%= e.id %>/delete"
+      hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form tight">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <button type="submit" class="btn btn-danger">Delete</button>
+  <a class="btn btn-secondary sheet-link" href="/savings/debts/<%= e.debtId %>" hx-get="/savings/debts/<%= e.debtId %>" hx-target="#sheet-body">Keep it</a>
+</form>

@@ -1,7 +1,8 @@
 <div class="toast-msg">
   <span><%= message %></span>
   <% if (locals.undoToken) { %>
-    <form method="post" action="/entries/undo" hx-post="/entries/undo" hx-target="#toast" hx-swap="innerHTML">
+    <% const undoTo = locals.undoAction || '/entries/undo'; %>
+    <form method="post" action="<%= undoTo %>" hx-post="<%= undoTo %>" hx-target="#toast" hx-swap="innerHTML">
       <input type="hidden" name="_csrf" value="<%= csrf %>">
       <input type="hidden" name="token" value="<%= undoToken %>">
       <% if (locals.back) { %><input type="hidden" name="back" value="<%= back %>"><% } %>

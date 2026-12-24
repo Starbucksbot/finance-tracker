@@ -8,8 +8,9 @@
 
   <fieldset class="seg">
     <legend class="sr-only">Type</legend>
-    <label><input type="radio" name="kind" value=""<%= values.kind !== 'expense' && values.kind !== 'income' ? ' checked' : '' %>><span>All</span></label>
+    <label><input type="radio" name="kind" value=""<%= values.kind !== 'expense' && values.kind !== 'income' && values.kind !== 'refund' ? ' checked' : '' %>><span>All</span></label>
     <label><input type="radio" name="kind" value="expense"<%= values.kind === 'expense' ? ' checked' : '' %>><span>Expenses</span></label>
+    <label><input type="radio" name="kind" value="refund"<%= values.kind === 'refund' ? ' checked' : '' %>><span>Refunds</span></label>
     <label><input type="radio" name="kind" value="income"<%= values.kind === 'income' ? ' checked' : '' %>><span>Income</span></label>
   </fieldset>
 

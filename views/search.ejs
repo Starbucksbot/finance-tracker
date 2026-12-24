@@ -8,7 +8,7 @@
            aria-label="Search entries" enterkeyhint="search" autocomplete="off"
            hx-get="/entries/search" hx-trigger="input changed delay:300ms, search" hx-include="closest form"
            hx-target="#search-results" hx-swap="outerHTML">
-    <% if (values.kind === 'expense' || values.kind === 'income') { %><input type="hidden" name="kind" value="<%= values.kind %>"><% } %>
+    <% if (values.kind === 'expense' || values.kind === 'income' || values.kind === 'refund') { %><input type="hidden" name="kind" value="<%= values.kind %>"><% } %>
     <% values.cat.forEach(function (c) { %><input type="hidden" name="cat" value="<%= c %>"><% }); %>
     <% ['min', 'max', 'from', 'to'].forEach(function (k) { if (values[k]) { %><input type="hidden" name="<%= k %>" value="<%= values[k] %>"><% } }); %>
     <a class="btn btn-secondary<%= filterCount ? ' on' : '' %>" href="<%= filtersUrl %>" hx-get="/entries/search/filters" hx-include="closest form" hx-target="#sheet-body">Filters<%= filterCount ? ' · ' + filterCount : '' %></a>

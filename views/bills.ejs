@@ -1,14 +1,14 @@
 <%- include('partials/head', { title, csrf }) %>
 <main class="page has-nav">
-  <a class="back" href="/more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>More</a>
+  <a class="back" href="<%= back.href %>"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><%= back.label %></a>
   <h1>Bills calendar</h1>
 
   <section class="panel" aria-labelledby="h-bcal">
     <div class="month-bar cal-bar">
-      <a class="step" href="/bills?month=<%= prev %>" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
+      <a class="step" href="/bills?month=<%= prev %><%= fromQuery %>" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
       <h2 id="h-bcal"><%= monthTitle %></h2>
       <% if (next) { %>
-        <a class="step" href="/bills?month=<%= next %>" aria-label="Next month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+        <a class="step" href="/bills?month=<%= next %><%= fromQuery %>" aria-label="Next month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
       <% } else { %>
         <span class="step off" aria-hidden="true"></span>
       <% } %>
@@ -22,7 +22,7 @@
           <% if (d.count) { %>
             <span class="bdots" aria-hidden="true"><% if (d.out) { %><i class="b-out"></i><% } %><% if (d.in) { %><i class="b-in"></i><% } %><% if (d.save) { %><i class="b-save"></i><% } %></span>
           <% } %>
-          <span class="sr-only"><%= shortDate(d.date) %>: <%= d.count ? d.count + (d.count === 1 ? ' repeating entry' : ' repeating entries') : 'nothing' %></span>
+          <span class="sr-only"><%= shortDate(d.date) %>: <%= d.count ? d.count + (d.count === 1 ? ' bill' : ' bills') : 'nothing' %></span>
         </li>
       <% }); %>
     </ol>
@@ -44,7 +44,7 @@
   <% if (!groups.length) { %>
     <div class="empty">
       <h2>Nothing repeats in <%= monthTitle %></h2>
-      <p class="note"><%= hasRules ? 'None of your repeating entries fall in this month.' : 'Set Repeat on an entry (rent, a paycheck) and it shows up here.' %></p>
+      <p class="note"><%= hasRules ? 'None of your repeating entries or card and loan payments fall in this month.' : 'Set Repeat on an entry (rent, a paycheck), or a due day on a card or loan (Money tab), and it shows up here.' %></p>
     </div>
   <% } else { %>
     <% groups.forEach(function (g) { %>
@@ -55,22 +55,28 @@
             <li class="row bill<%= b.posted ? ' posted' : '' %>">
               <% if (b.kind === 'deposit') { %>
                 <span class="av k-savings" aria-hidden="true">+</span>
+              <% } else if (b.kind === 'payment') { %>
+                <span class="av <%= b.colorClass %>" aria-hidden="true"><%= Array.from(b.title)[0].toUpperCase() %></span>
               <% } else { %>
                 <span class="av cat-<%= b.categoryId %>" aria-hidden="true"><%= Array.from(b.title)[0].toUpperCase() %></span>
               <% } %>
               <span class="row-text">
                 <%# named by what it is (its note, e.g. Netflix), with the category under it %>
-                <strong><%= b.note || b.title %></strong>
-                <small><%= b.posted ? 'Entered' : 'Coming up' %><%= b.note ? ' · ' + b.title : '' %></small>
+                <strong><%= b.kind === 'payment' ? b.title : b.note || b.title %></strong>
+                <% if (b.kind === 'payment') { %>
+                  <small><%= b.posted ? 'Paid' : 'Due' %><%= b.note ? ' · ' + b.note : '' %></small>
+                <% } else { %>
+                  <small><%= b.posted ? 'Entered' : 'Coming up' %><%= b.note ? ' · ' + b.title : '' %></small>
+                <% } %>
               </span>
-              <span class="amt<%= b.kind === 'income' ? ' inc' : b.kind === 'deposit' ? ' b-save-t' : '' %>"><%= b.kind === 'expense' ? '' : '+' %><%= money(b.amountCents) %></span>
+              <span class="amt<%= b.kind === 'income' ? ' inc' : b.kind === 'deposit' ? ' b-save-t' : '' %>"><%= b.kind === 'expense' || b.kind === 'payment' ? '' : '+' %><%= money(b.amountCents) %></span>
             </li>
           <% }); %>
         </ul>
       </section>
     <% }); %>
   <% } %>
-  <p class="note">Future days show what your repeating entries will add; past days show what they did add. Paused ones are left out. <a class="text-link" href="/recurring">Manage repeating entries</a></p>
+  <p class="note">Future days show what your repeating entries will add and the card and loan payments due (at your planned payment); past days show what was added and paid. Paused ones are left out. <a class="text-link" href="/recurring">Manage repeating entries</a></p>
 </main>
 <%- include('partials/nav') %>
 <%- include('partials/foot') %>

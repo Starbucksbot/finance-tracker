@@ -233,14 +233,39 @@ describe('rollover', () => {
     expect((await get('/budgets?month=2026-03')).text).not.toContain('from last month');
   });
 
-  it('saving without the tick turns it off; status uses what is available', async () => {
+  it('saving without the tick turns it off from that month on; status uses what is available', async () => {
     const { post, repo, id, spend, db } = await setup();
     await post('/budgets', { categoryId: String(id('Groceries')), month: '2026-03', limit: '100', rollover: '1' });
     spend('2026-04-02', 11000, 'Groceries'); // $110 of $100 + $100 carried
     expect(repo.budgetProgress('2026-04').find((r) => r.categoryId === id('Groceries'))).toMatchObject({ availableCents: 20000, status: 'ok' });
     await post('/budgets', { categoryId: String(id('Groceries')), month: '2026-04', limit: '100' });
-    expect(db.prepare('SELECT rollover_from AS r FROM categories WHERE id = ?').get(id('Groceries'))).toEqual({ r: null });
-    expect(repo.budgetProgress('2026-04').find((r) => r.categoryId === id('Groceries'))).toMatchObject({ carryCents: 0, availableCents: 10000, status: 'over' });
+    // ended from April on: the start stays, so earlier months keep what they carried
+    expect(db.prepare('SELECT rollover_from AS r, rollover_until AS u FROM categories WHERE id = ?').get(id('Groceries')))
+      .toEqual({ r: '2026-03', u: '2026-04' });
+    expect(repo.budgetProgress('2026-04').find((r) => r.categoryId === id('Groceries'))).toMatchObject({ carryCents: 0, availableCents: 10000, status: 'over', rolloverOn: false });
+    expect(repo.budgetProgress('2026-03').find((r) => r.categoryId === id('Groceries'))).toMatchObject({ rolloverOn: true });
+  });
+
+  it("unticking rollover in a later month keeps the carry of the months before it", async () => {
+    const { post, get, repo, id, spend } = await setup();
+    const g = id('Groceries');
+    await post('/budgets', { categoryId: String(g), month: '2026-03', limit: '100', rollover: '1' });
+    spend('2026-03-05', 6000, 'Groceries'); // $40 left → April
+    spend('2026-04-05', 4000, 'Groceries'); // $100 left of $140 → May
+    expect(repo.budgetProgress('2026-05').find((r) => r.categoryId === g)).toMatchObject({ carryCents: 10000, availableCents: 20000 });
+    // the person goes to June and unticks the box there
+    await post('/budgets', { categoryId: String(g), month: '2026-06', limit: '100' });
+    expect(repo.budgetProgress('2026-04').find((r) => r.categoryId === g)).toMatchObject({ carryCents: 4000, availableCents: 14000 });
+    expect(repo.budgetProgress('2026-05').find((r) => r.categoryId === g)).toMatchObject({ carryCents: 10000, availableCents: 20000 });
+    expect(repo.budgetProgress('2026-06').find((r) => r.categoryId === g)).toMatchObject({ carryCents: 0, availableCents: 10000 });
+    expect((await get(`/budgets/${g}/edit?month=2026-05`, true)).text).toContain('value="1" checked');
+    expect((await get(`/budgets/${g}/edit?month=2026-06`, true)).text).not.toContain('value="1" checked');
+    // saving May again with the box still ticked changes nothing
+    await post('/budgets', { categoryId: String(g), month: '2026-05', limit: '100', rollover: '1' });
+    expect(repo.budgetProgress('2026-06').find((r) => r.categoryId === g)).toMatchObject({ carryCents: 0 });
+    // ticking it again in June picks the same stretch back up
+    await post('/budgets', { categoryId: String(g), month: '2026-06', limit: '100', rollover: '1' });
+    expect(repo.budgetProgress('2026-06').find((r) => r.categoryId === g)).toMatchObject({ carryCents: 20000 - 0 });
   });
 
   it('saving a limit in a month before rollover starts leaves the later rollover alone', async () => {

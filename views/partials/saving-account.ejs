@@ -5,7 +5,7 @@
 <div class="sumcard acct-sum">
   <strong><%= money(a.balanceCents) %></strong>
   <% if (a.kind === 'savings') { %>
-    <span><%= a.aprBp > 0 ? formatRate(a.aprBp) + ' APY' : 'No APY set' %><% if (yearlyCents > 0) { %> · about <%= money(yearlyCents) %> a year at this rate<% } %></span>
+    <span><%= a.aprBp > 0 ? formatRate(a.aprBp) + ' interest a year' : 'No interest rate set' %><% if (yearlyCents > 0) { %> · about <%= money(yearlyCents) %> a year at this rate<% } %></span>
     <% if (a.interestThisYearCents) { %><span class="inc"><%= money(a.interestThisYearCents) %> interest so far this year</span><% } %>
   <% } else { %>
     <span>Investment<% if (a.changedCents) { %> · <span class="<%= a.changedCents > 0 ? 'inc' : 'neg' %>"><%= a.changedCents > 0 ? 'up ' + money(a.changedCents) : 'down ' + money(-a.changedCents) %> since you added it</span><% } %></span>
@@ -25,10 +25,19 @@
 <% if (history.length) { %>
   <ul class="rows">
     <% history.forEach(function (e) { %>
+      <% if (e.kind === 'deposit' || e.kind === 'withdrawal') { %>
+        <%# Money added or taken out can be corrected or deleted (with Undo). %>
+        <li><a class="row hist" href="/savings/moves/<%= e.id %>/edit" hx-get="/savings/moves/<%= e.id %>/edit" hx-target="#sheet-body"
+               aria-label="Edit: <%= e.label %>, <%= money(Math.abs(e.amountCents)) %>, <%= e.when %>">
+          <span class="row-text"><strong><%= e.label %><% if (e.recurringId) { %><%- include('repeat-icon') %><% } %></strong><small><%= e.when %><%= e.future ? ' · scheduled' : '' %><%= e.note ? ' · ' + e.note : '' %></small></span>
+          <span class="amt <%= e.sign > 0 ? 'inc' : '' %>"><%= e.sign > 0 ? '+' : '−' %><%= money(Math.abs(e.amountCents)) %></span>
+        </a></li>
+      <% } else { %>
       <li class="row hist">
         <span class="row-text"><strong><%= e.label %><% if (e.recurringId) { %><%- include('repeat-icon') %><% } %></strong><small><%= e.when %><%= e.future ? ' · scheduled' : '' %><%= e.note ? ' · ' + e.note : '' %></small></span>
         <span class="amt <%= e.sign > 0 ? 'inc' : '' %>"><%= e.sign > 0 ? '+' : '−' %><%= money(Math.abs(e.amountCents)) %></span>
       </li>
+      <% } %>
     <% }); %>
   </ul>
 <% } else { %>
@@ -46,4 +55,5 @@
     <button type="submit" class="btn btn-secondary"><%= a.archived ? 'Show this account again' : 'Hide this account' %></button>
   </form>
 <% } %>
-<% if (history.length && !a.archived) { %><p class="hint">Hiding keeps its history<%= a.kind === 'savings' && a.aprBp > 0 ? ', and it keeps earning interest' : '' %>.</p><% } %>
+<% if (history.length && !a.archived) { %><p class="hint">Hiding keeps its history<%= a.kind === 'savings' && a.aprBp > 0 ? ', and it keeps earning interest' : '' %>.<% if (depositRules) { %> It also pauses <%= depositRules === 1 ? 'its repeating deposit' : 'its ' + depositRules + ' repeating deposits' %> (resume on Repeating once it's shown again).<% } %></p><% } %>
+<% if (history.length) { %><p class="hint">Tap money you added or took out to correct or delete it.</p><% } %>

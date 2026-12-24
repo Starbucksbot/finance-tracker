@@ -36,9 +36,6 @@
   <button type="submit" class="btn btn-primary">Save</button>
 </form>
 <% if (goal) { %>
-  <form method="post" action="/savings/goals/<%= goal.id %>/delete" hx-post="/savings/goals/<%= goal.id %>/delete"
-        hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form tight">
-    <input type="hidden" name="_csrf" value="<%= csrf %>">
-    <button type="submit" class="btn btn-danger">Delete this goal</button>
-  </form>
+  <a class="btn btn-danger sheet-link btn-apart" href="/savings/goals/<%= goal.id %>/delete"
+     hx-get="/savings/goals/<%= goal.id %>/delete" hx-target="#sheet-body">Delete this goal</a>
 <% } %>

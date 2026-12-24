@@ -3,16 +3,20 @@
   <h2><%= g.name %></h2>
   <a class="icon-btn" href="/savings" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
 </div>
-<% if (g.totalHidden) { %>
+<% if (g.totalShown === 'hidden') { %>
   <div class="sumcard acct-sum">
-    <strong><%= money(g.targetCents) %></strong>
+    <strong><%= moneyIn(g.targetCents, g.currency) %></strong>
     <span>goal<%= g.byMonth ? ' · by ' + shortMonth(g.byMonth) : '' %></span>
   </div>
-  <p class="note">The total shows once two people are in: with one, it would be their own balance.</p>
+  <% if (g.mine) { %>
+  <p class="note">With two people in it, any total would show the other person's balance, so progress shows once a third person joins.</p>
+  <% } else { %>
+  <p class="note">The total shows once more people are in: with one, it would be their own balance.</p>
+  <% } %>
 <% } else { %>
   <div class="sumcard acct-sum">
-    <strong><%= money(Math.max(0, g.totalCents)) %></strong>
-    <span>of <%= money(g.targetCents) %> together<%= g.byMonth ? ' · by ' + shortMonth(g.byMonth) : '' %></span>
+    <strong><%= moneyIn(Math.max(0, g.totalCents), g.currency) %></strong>
+    <span>of <%= moneyIn(g.targetCents, g.currency) %> together<%= g.byMonth ? ' · by ' + shortMonth(g.byMonth) : '' %></span>
   </div>
   <progress class="prog" max="100" value="<%= Math.round(g.pct * 100) %>"><%= Math.round(g.pct * 100) %>%</progress>
 <% } %>

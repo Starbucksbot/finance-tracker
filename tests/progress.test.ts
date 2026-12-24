@@ -84,7 +84,7 @@ describe('checkBadges (repo)', () => {
     const id = spend(me, '2026-12-20');
     expect(me.checkBadges('2026-12-22')).toEqual(['first-entry']);
     expect(me.checkBadges('2026-12-22')).toEqual([]);
-    me.deleteEntry(id);
+    me.deleteEntryForUndo(id);
     expect(me.checkBadges('2026-12-23')).toEqual([]);
     expect(me.listBadges()).toEqual([{ code: 'first-entry', earnedOn: '2026-12-22', seen: false }]);
     expect(db.prepare('SELECT COUNT(*) AS n FROM badges').get()).toEqual({ n: 1 });
@@ -175,6 +175,13 @@ describe('checkBadges (repo)', () => {
     if (!mine.ok || !sams.ok) throw new Error('acct');
     const goal = Number(db.prepare("INSERT INTO household_goals (name, target_cents, created_by) VALUES ('Roof', 100000, 1)").run().lastInsertRowid);
     db.prepare('INSERT INTO household_members (goal_id, user_id, account_id) VALUES (?, 1, ?), (?, 2, ?)').run(goal, mine.id, goal, sams.id);
+    // two people in it: the total is hidden from both, so no milestones (they'd give it away)
+    expect(me.checkBadges('2026-12-22')).toEqual([]);
+    // a third person joins: the total shows, and so do the milestones
+    const cyId = (createAuthRepo(db).createUser({ username: 'cy', displayName: 'cy', passwordHash: 'h' }) as { id: number }).id;
+    const cys = createRepo(db, cyId).createAccount({ name: 'Cys', kind: 'savings', openingCents: 0 }, '2026-12-01');
+    if (!cys.ok) throw new Error('acct');
+    db.prepare('INSERT INTO household_members (goal_id, user_id, account_id) VALUES (?, ?, ?)').run(goal, cyId, cys.id);
     expect(me.checkBadges('2026-12-22')).toEqual([`hh-${goal}-25`, `hh-${goal}-50`]);
     expect(me.badgeNames().household?.get(goal)).toBe('Roof');
     // someone not in the goal earns nothing from it

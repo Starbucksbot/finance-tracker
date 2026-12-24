@@ -17,12 +17,12 @@ anywhere, and you don't have to open any ports on the router.
 | Screen | What's on it |
 |---|---|
 | Overview | For the month you pick: income, spending, what's left over, a breakdown by category, and the last 12 months as bars you can tap |
-| Entries | Add, edit or delete entries (it asks first before deleting). The category list follows whether you picked Expense or Income. Search notes and category names, and filter by type, categories, amount and dates (Filters); the address keeps the search, so Back returns to it. One purchase can be split across 2 to 6 categories (Split on the add form): the parts must add up to the total, each part is its own entry, and editing or deleting one changes that part only. Rows from a bank CSV import aren't split in the preview; split them afterwards by deleting the row and adding it again as a split |
+| Entries | Add, edit or delete entries (it asks first before deleting). An entry is an Expense, a Refund or Income, and the category list follows that. A refund is money back on something you bought: it takes that much off the category's spending and its budget, and it doesn't count as income. If you have a credit card set up under Money, "Paid with" lets you put a purchase on it. Search notes and category names, and filter by type, categories, amount and dates (Filters); the address keeps the search, so Back returns to it. One purchase can be split across 2 to 6 categories (Split on the add form): the parts must add up to the total, each part is its own entry, and editing or deleting one changes that part only. Rows from a bank CSV import aren't split in the preview; split them afterwards by deleting the row and adding it again as a split |
 | Budgets | A monthly limit for each spending category, with a bar that goes green under 80 %, amber up to 100 % and red past it. A limit holds from the month it is set until you change or remove it, and a category can roll over what it did not spend into the next month |
-| Savings | Savings accounts and investments. Give a savings account its APY and interest gets added on the 1st of each month, compounding to the APY over a year. For a 401k or brokerage account you type in the value when you check it, and it shows how much it's up or down. Money you put in or take out here isn't counted as spending or income. Goals show a target, an optional date, and how much a month gets you there |
+| Money | Savings & investments, and Cards & loans. Savings accounts and investments: Give a savings account its APY and interest gets added on the 1st of each month, compounding to the APY over a year. For a 401k or brokerage account you type in the value when you check it, and it shows how much it's up or down. Money you put in or take out here isn't counted as spending or income. Goals show a target, an optional date, and how much a month gets you there. Cards & loans: what's owed on each credit card or loan (a car loan, say), its rate, minimum and due day, how much is paid off since you added it and roughly when it will be paid off. Record payments there, from outside the app or from a savings account; a card's interest is typed in from the statement, a loan's is added on the 1st. A payoff goal works like a savings goal. Due payments show up in the Bills calendar and in Home's "Coming up" |
 | Categories | Add, rename, recolor or hide them. Hiding one doesn't touch its old entries |
 | Import from bank | More → Import from bank: pick the CSV file your bank lets you download (2 MB and 5,000 lines at most). It is read on the phone and sent only to this app. You check every line before anything is added: lines imported before, likely duplicates of entries you typed (same type and amount within 3 days) and transfers start unticked; you can flip the date order or the sign, or pick the columns yourself, and it remembers that bank's layout. A category you change is remembered for that shop next time. Unfinished imports are dropped after 24 hours |
-| Progress | Your streak, the no-spend calendar and badges. Weekly challenges (up to 3 at a time, Monday to Sunday in your time zone): no spending in a category, a category under an amount, a number of no-spend days, or logging every day. Started mid-week, a challenge counts from that day. A win earns a badge. Household streaks: if you turn on "Show my streak to the others" in Settings, you see the names and streaks (current and longest, nothing else) of everyone else who turned it on |
+| Progress | Your streak, the no-spend calendar and badges. The streak counts days you logged something yourself or tapped "Nothing spent today"; repeating entries and lines from a bank import don't count. Weekly challenges (up to 3 at a time, Monday to Sunday in your time zone): no spending in a category, a category under an amount, a number of no-spend days, or logging every day. Started mid-week, a challenge counts from that day. A win earns a badge. Household streaks: if you turn on "Show my streak to the others" in Settings, you see the names and streaks (current and longest, nothing else) of everyone else who turned it on |
 | Year in review | More → Year in review: income, spending, saved and savings rate for a year, the best and toughest month, top 5 categories, the biggest single expense, the longest streak, no-spend days, badges, challenges won and entries logged. This year shows from Dec 1 ("so far"); Home offers it from Dec 26 to Jan 31 |
 | Export | A CSV for whatever range of months you choose |
 | Settings | Your currency (USD, CAD or EUR), time zone, whether others see your streak, and notifications |
@@ -85,33 +85,50 @@ Tailscale; anyone with a Funnel address can open it.
 
 ### 3. Get the code
 
-```bash
-sudo git clone https://github.com/Starbucksbot/finance-tracker.git /opt/finance
-sudo chown -R $USER: /opt/finance
-cd /opt/finance
-```
-
-You can also copy it over from a laptop with rsync. Put your own SSH login in place of
-`you@server-name`:
+The usual way is to copy it over from the laptop with rsync. Put your own SSH login in place
+of `you@server-name`:
 
 ```bash
-rsync -av --exclude node_modules --exclude data --exclude .env --exclude dist \
+rsync -av --delete --exclude node_modules --exclude data --exclude .env --exclude dist \
+  --exclude .claude --exclude prototypes --exclude CLAUDE.md \
   ~/Documents/finance-tracker/ you@server-name:/tmp/finance/
 ```
 
 Then on the server:
 
 ```bash
-sudo mkdir -p /opt/finance && sudo rsync -a /tmp/finance/ /opt/finance/ && sudo chown -R $USER: /opt/finance
+sudo mkdir -p /opt/finance
+sudo rsync -a --delete --exclude data --exclude .env /tmp/finance/ /opt/finance/
+sudo chown -R $USER: --from=root /opt/finance
+cd /opt/finance
+```
+
+`--delete` removes files that were deleted from the code, so nothing old ends up in the build.
+The `--exclude data --exclude .env` on the second line is what keeps your data and settings
+safe from it; don't leave those out.
+
+If the code is on GitHub you can clone it instead. Push from the laptop first, because the
+server only gets what was pushed:
+
+```bash
+sudo git clone https://github.com/Starbucksbot/finance-tracker.git /opt/finance
+sudo chown -R $USER: /opt/finance
+cd /opt/finance
 ```
 
 ### 4. Data folder
 
-Inside the container the app runs as user 1000, which has to own the database folder:
+Inside the container the app runs as user 1000, which has to own the database folder. The
+second line makes it readable by that user alone, since the database holds everyone's money
+and password hashes:
 
 ```bash
 mkdir -p /opt/finance/data/backups && sudo chown -R 1000:1000 /opt/finance/data
+sudo chmod -R go-rwx /opt/finance/data
 ```
+
+The app also creates its own files (database, backups) readable by user 1000 only. Because
+of that, commands below that touch `data/` start with `sudo`.
 
 ### 5. Settings
 
@@ -147,10 +164,11 @@ secure cookie settings HTTPS needs.
 ### 6. Start it
 
 ```bash
-docker compose up -d --build
+docker compose build --pull && docker compose up -d
 ```
 
-The first build takes a few minutes. Then:
+`--pull` fetches the newest Node base image, which brings its security fixes. The first build
+takes a few minutes. Then:
 
 ```bash
 docker compose ps
@@ -190,18 +208,18 @@ docker compose exec finance node dist/tools/users.js list
 
 ### 8. Funnel
 
-Funnel only works on public ports 443, 8443 and 10000. See what's already taken on this
-machine:
+Funnel only works on public ports 443, 8443 and 10000. On our server 443 and 8443 already
+belong to other services, so this app uses **10000**. Never point 443 or 8443 at it: that
+would take the other service off the internet. Check first:
 
 ```bash
 tailscale funnel status
 ```
 
-Pick one that's free. I use 8443 here and in the rest of this guide, so swap in yours if
-it's different:
+10000 should not be in the list (or already point at `http://127.0.0.1:5070`). Then:
 
 ```bash
-sudo tailscale funnel --bg --https=8443 http://127.0.0.1:5070
+sudo tailscale funnel --bg --https=10000 http://127.0.0.1:5070
 ```
 
 On the first run Tailscale might say Funnel isn't enabled and give you a link. Open it, turn
@@ -214,7 +232,7 @@ command again.
 tailscale funnel status
 ```
 
-You'll get something like `https://server-name.tail1234.ts.net:8443`. Switch Wi-Fi off on
+You'll get something like `https://server-name.tail1234.ts.net:10000`. Switch Wi-Fi off on
 your phone, so you're testing from outside the house, and open it. The login page should come
 up with a padlock in the address bar. A brand-new Funnel address sometimes needs a few
 minutes before it works everywhere.
@@ -242,26 +260,25 @@ allow them again in Chrome's site settings.
 
 ## Day to day
 
-Updating:
+Updating: copy the new code over the same way as in step 3 (both rsync lines, with
+`--delete`), then on the server:
 
 ```bash
-cd /opt/finance && git pull && docker compose up -d --build
+cd /opt/finance && docker compose build --pull && docker compose up -d
 ```
 
-Your data and `.env` stay as they are. If you used rsync rather than git, redo the rsync from
-step 3 in place of `git pull`.
+If you cloned with git, push from the laptop first and run `git pull` before that line. Your
+data and `.env` stay as they are. Run the build line once a month even when there's no new
+code: `--pull` is how Node and Debian security fixes get in.
 
-Taking it off the internet but leaving it running at home (use the port you picked in step 8
-in place of `<port>`):
+Taking it off the internet but leaving it running at home:
 
 ```bash
 tailscale funnel status
-sudo tailscale funnel --https=<port> off
+sudo tailscale funnel --https=10000 off
 ```
 
-Check `tailscale funnel status` first and make sure that port points at `http://127.0.0.1:5070`.
-If another service on this server uses Funnel too, turning off the wrong port takes that
-service off the internet instead.
+Always 10000. Never turn off 443 or 8443: those are the other services on this server.
 
 `docker compose down` in `/opt/finance` shuts it off completely. If you don't do that, it
 starts again by itself after the server reboots.
@@ -296,59 +313,118 @@ cd /opt/finance && docker compose logs --tail 50
 | You see | Try |
 |---|---|
 | "Cannot open the database" or "permission denied" | `sudo chown -R 1000:1000 /opt/finance/data`, then `docker compose up -d` |
+| "Upgrading the database to v… failed" | The update has a problem; chown won't fix it. The database wasn't changed. Go back to the previous version of the code ([Undo an update](#undo-an-update)) and tell whoever wrote the update what the log says |
+| "This database was upgraded by a newer version" | You're running older code than the database. Put the newer code back, or follow [Undo an update](#undo-an-update) all the way, restoring the copy it names |
+| `docker compose ps` says `unhealthy` | `curl -s http://127.0.0.1:5070/healthz` says why. `backup failed` or `backup overdue`: look for "backup failed" in the log; usually the disk is full (`df -h`) or `data/` lost its owner (`sudo chown -R 1000:1000 /opt/finance/data`). It goes back to healthy after the next good backup, or restart it to try one now: `docker compose restart`. `database unavailable`: same two checks |
 | A setting missing or invalid, like `SESSION_SECRET` | Fix that line in `.env` (step 5), then `docker compose up -d` |
 | "port is already allocated" on start | 5070 is in use. `docker ps` shows by what. A container called `finance` means the app is already up. Anything else: change the first `5070` in `docker-compose.yml` to a free port (leave the `127.0.0.1:` in front), and use the new port in the `curl` and Funnel commands. From then on, update with `git stash && git pull && git stash pop` instead of plain `git pull` |
 | "permission denied" running `docker` | Log out and back in after step 1 (docker group membership only applies to new logins), or put `sudo` in front |
 | `curl` says `ok` but the Funnel address won't load | Run `tailscale funnel status` and check the port. A new Funnel can take a few minutes |
 | Funnel isn't enabled | Open the link it prints, turn Funnel on, run the command again |
-| "Too many attempts. Try again later." on the login page | Too many wrong passwords. Wait 15 minutes, or up to an hour if lots of people got it wrong |
+| "Too many attempts. Try again later." on the login page | Too many wrong passwords. Wait 15 minutes. If it was 10 wrong tries for one name within an hour, that name waits up to an hour; the others can still sign in |
 | Someone forgot their password | `docker compose exec finance node dist/tools/users.js password their-name` with a temporary password. They choose a new one when they sign in |
 
 `docker compose logs -f` watches the log live. It has logins in it (successful and failed, with
-the name and IP) plus errors. It never has passwords or anything typed into a form.
+the name and IP) plus errors. A failed login shows the name only if it's a real account,
+otherwise `user=?`, so a password typed into the name box never ends up there. It never has
+passwords or anything typed into a form.
 
 ## Backups
 
 Every night at `BACKUP_HOUR_UTC` (3am UTC unless you change it) the app copies the database
 to `data/backups/finance-YYYY-MM-DD.db`. It uses SQLite's online backup, so the copy comes out
 consistent even if someone's using the app right then. It holds on to the newest
-`BACKUP_KEEP` (30 by default). On startup it makes one if today's is missing. A failed backup
-gets logged; the app keeps running.
+`BACKUP_KEEP` (30 by default). On startup it makes one if today's is missing.
 
-Updates that change how the database is stored also save a copy beforehand, named
-`data/backups/finance-pre-v<N>-YYYY-MM-DD.db`. Nothing deletes those automatically. To undo an
-update, restore that file the way shown below and go back to the old version of the code. If
-the app can't write that copy, it won't start, the log says why, and nothing is changed.
+A failed backup doesn't stop the app, but you'll notice: the log says `backup failed`, and
+`/healthz` answers `backup failed` (or `backup overdue` if there's been no good backup for 2
+days), so `docker compose ps` shows the container as `unhealthy`. See the `unhealthy` line in
+[When something goes wrong](#when-something-goes-wrong).
 
-Restoring:
+### Keep a copy somewhere else
+
+The backups live on the same disk as the database, so one dead disk takes both. Once a week or
+so, copy them off the server. From the laptop, two lines: the first makes a copy you can read
+in your home folder on the server (it asks for your sudo password), the second brings it over:
+
+```bash
+ssh -t you@server-name 'sudo rsync -a --delete --chown=$(id -un): /opt/finance/data/backups/ ~/finance-backups/'
+rsync -av you@server-name:finance-backups/ ~/finance-backups/
+```
+
+Or, on the server, to a USB disk or a NAS folder that's mounted there (put its path in place
+of `/mnt/usb`):
+
+```bash
+sudo rsync -a /opt/finance/data/backups/ /mnt/usb/finance-backups/
+```
+
+The copies hold everyone's data and password hashes; keep them somewhere only you can get at.
+
+### Undo an update
+
+Updates that change how the database is stored save a copy first, named
+`data/backups/finance-pre-v<N>-YYYY-MM-DD.db` (N is the version it was upgraded to). Nothing
+deletes those automatically. If the app can't write that copy, it won't start, the log says
+why, and nothing is changed.
+
+To go back:
+
+1. Put the previous code back. With rsync: copy the older version from the laptop as in step 3.
+   With git: `git log --oneline` shows the versions; then `git checkout <the one before>`.
+2. Build it, without starting it: `docker compose build --pull`. Do this before restoring:
+   the restore steps below run the app's image (`clear-sessions.js` opens the database), and
+   the newer image would upgrade the restored copy straight back.
+3. If the update upgraded the database (the log said so, and there's a new `finance-pre-v…`
+   file from that day), restore that file with the steps below (they start the app at the
+   end). If an update jumped several versions, pick the `finance-pre-v<N>` copy with the lowest
+   N above the version the old code knows (its error message names the range).
+   Otherwise just `docker compose up -d`.
+
+Versions from this one on refuse to run on a database a newer version upgraded, and say so.
+Older versions (before database v10) don't check: started on a newer database they run on it
+as if nothing had changed, so always restore the copy when going back past an upgrade.
+
+### Restoring
 
 ```bash
 cd /opt/finance
 docker compose down
-mv data/finance.db data/finance.db.before-restore        # keep the current one, just in case
-rm -f data/finance.db-wal data/finance.db-shm             # leftovers would corrupt the restored file
-cp data/backups/finance-YYYY-MM-DD.db data/finance.db
-sudo chown 1000:1000 data/finance.db
+for f in finance.db finance.db-wal finance.db-shm; do      # keep the current one, just in case
+  sudo test -e data/$f && sudo mv data/$f data/$f.before-restore
+done
+sudo cp data/backups/finance-YYYY-MM-DD.db data/finance.db
+sudo chown 1000:1000 data/finance.db && sudo chmod 600 data/finance.db
+docker compose run --rm finance node dist/tools/clear-sessions.js
 docker compose up -d
 ```
 
-Once the restored data looks right, delete `data/finance.db.before-restore`.
+The `clear-sessions` line signs everybody out. Without it, phones that were signed out after
+the backup was made (a lost phone, say) would be signed in again. Anyone who changed their
+password after the backup date is back on the old one; set a new one with `users.js password`.
 
-The backups live on the same disk as the database, so one dead disk takes both. Copy
-`data/backups` somewhere else (another disk, another computer) now and then.
+Once the restored data looks right, delete the `data/finance.db*.before-restore` files.
 
 ## Security
 
 Anyone on the internet can reach the login page.
 
 - Passwords are only stored as bcrypt hashes, one per account.
-- Failed logins: 5 per IP per 15 minutes, 20 an hour across everyone, plus a short pause after
-  each miss. A made-up name gets the same reply as a wrong password and takes the same time,
-  so you can't use the page to find out who has an account.
+- Failed logins: 5 per IP per 15 minutes, and 10 an hour per sign-in name (only that name has to
+  wait; the others can still sign in). There's also a limit of 200 an hour across everyone, in
+  case of a big attack from many addresses. Each miss gets a short pause. A made-up name gets
+  the same reply as a wrong password, takes the same time and is limited the same way, so you
+  can't use the page to find out who has an account.
 - Every database query is tied to whoever's signed in and won't run if nobody is. The tests try
   to read, edit and delete other people's entries and only pass if that fails.
 - The session cookie is `HttpOnly` and `SameSite=Strict`, plus `Secure` in production. It
-  lasts 30 days and is kept in the database, which is why a restart doesn't sign anybody out.
+  lasts 30 days from the last time you used the app (each visit renews it) and is kept in the
+  database, which is why a restart doesn't sign anybody out.
+- Browsers don't keep cookies apart by port, so a phone also sends this app's cookie to the
+  other services on the same Funnel address (ports 443 and 8443 here). The cookie names start
+  with `__Host-` in production, so nothing else can set or replace them for this address, but
+  the other services could still see the cookie. Only run services you trust on the other
+  ports of this machine.
 - Each form and htmx request carries a CSRF token. The Content-Security-Policy blocks inline
   scripts and styles, and the app serves htmx itself instead of pulling it from a CDN.
 - `trust proxy` is exactly one hop. **That's only safe while the port is published on
@@ -357,8 +433,10 @@ Anyone on the internet can reach the login page.
   spreadsheet won't treat it as a formula.
 - The container runs as a non-root user on a read-only filesystem with no Linux capabilities
   and `no-new-privileges`. It can only write to `data/` and `/tmp`.
-- Sessions from bots that only load the login page expire after 2 hours, so they can't fill
-  the database. `robots.txt` and `X-Robots-Tag` keep search engines away.
+- Opening the login page stores nothing on the server: its CSRF token is a signed cookie that
+  expires after 2 hours. A session is only made when someone signs in, so bots can't fill the
+  database. `robots.txt` and `X-Robots-Tag` keep search engines away.
+- The database and backups are readable by the app's user only (mode 600).
 
 ## Configuration
 
@@ -371,7 +449,7 @@ value stops the app from starting, and the log says which one.
 | `DB_PATH`, `BACKUP_DIR` | Where the database and backups go |
 | `BACKUP_KEEP`, `BACKUP_HOUR_UTC` | How many backups to keep, and what hour to make them |
 | `SESSION_SECRET` | 32 characters at least |
-| `SESSION_TTL_DAYS` | How long a sign-in lasts |
+| `SESSION_TTL_DAYS` | How long a sign-in lasts without being used |
 | `CURRENCY` | Three-letter currency code, `USD` by default. People can override it in Settings |
 | `TZ` | Time zone for "today" and where months begin. People can override it in Settings |
 
@@ -429,7 +507,7 @@ tools/      users.ts (accounts), clear-sessions.ts
 tests/      Vitest + supertest
 ```
 
-All the SQL is in `src/db/repo.ts` and all the browser code is in `public/app.js` (plus the service worker, `public/sw.js`). No page
+All the SQL is in `src/db/` (one module per part of the data, put together in `src/db/repo.ts`) and all the browser code is in `public/app.js` (plus the service worker, `public/sw.js`). No page
 has inline scripts. The bars on Overview and Budgets are plain `<progress>` elements.
 
 ## License

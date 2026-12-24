@@ -32,8 +32,9 @@ import {
   type SpendingSign,
 } from '../csvimport.js';
 import type { Category, ImportBatch, ImportEdit, ImportFlag, ImportRowRecord, Kind, LearnedRule, Repo } from '../db/repo.js';
-import { dayLabel, shiftDay } from '../months.js';
+import { dayLabel, shiftDay, sqlTime } from '../months.js';
 import { notFound, type RouteCtx } from './ctx.js';
+import { body as formBody } from './form.js';
 
 /** The phone refuses bigger files (the server's own body limit for /import is 3 MB). */
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -262,7 +263,6 @@ export function learnedRules(rows: readonly ImportRowRecord[]): LearnedRule[] {
 }
 
 /** 'YYYY-MM-DD HH:MM:SS' in UTC, like SQLite's datetime('now'). */
-const sqlTime = (ms: number): string => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 
 /** A file name for showing: the last part, one line, at most 120 characters. */
 function cleanFileName(v: unknown): string {
@@ -302,8 +302,6 @@ export function importRouter(ctx: RouteCtx): Router {
   const { repo } = ctx;
   const router = Router();
 
-  const currencyOf = (res: Response): string =>
-    (res.locals['user'] as { currency: string | null } | undefined)?.currency ?? ctx.config.CURRENCY;
   const tidy = (): void => {
     repo.clearOldImports(sqlTime(ctx.now() - IMPORT_TTL_MS));
   };
@@ -403,7 +401,7 @@ export function importRouter(ctx: RouteCtx): Router {
    * (an unticked box sends nothing). Null when a value isn't one the page offers.
    */
   function readEdits(req: Request, batch: ImportBatch): ImportEdit[] | null {
-    const body = (req.body ?? {}) as Record<string, unknown>;
+    const body = formBody(req);
     const rows = repo.importRows(batch.id).filter((r) => r.flag !== 'error' && r.kind !== null);
     const active = repo.listCategories();
     const edits: ImportEdit[] = [];
@@ -414,8 +412,9 @@ export function importRouter(ctx: RouteCtx): Router {
       let categoryId = r.categoryId;
       if (cat.data !== undefined) {
         categoryId = cat.data === '' ? null : Number(cat.data);
+        // money in may go to a spending category: it's imported as a refund
         const allowed = categoryId === null || categoryId === r.categoryId
-          || active.some((c) => c.id === categoryId && c.kind === r.kind);
+          || active.some((c) => c.id === categoryId && (c.kind === r.kind || (r.kind === 'income' && c.kind === 'expense')));
         if (!allowed) return null;
       }
       edits.push({ rowNo: r.rowNo, include: inc.data === '1', categoryId });
@@ -437,7 +436,7 @@ export function importRouter(ctx: RouteCtx): Router {
       renderUpload(res, tooBig ? 413 : 400, issue?.path[0] === 'csv' ? issue.message : 'Choose your bank’s CSV file first.');
       return;
     }
-    const currency = currencyOf(res);
+    const currency = ctx.prefs().currency;
     let read = readFile(p.data.csv, currency, {});
     const profile = readProfile(repo, read.analysis.signature);
     if (profile) {

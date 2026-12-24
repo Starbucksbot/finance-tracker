@@ -4,6 +4,7 @@ import type { Category } from '../db/repo.js';
 import { nextMonth } from '../months.js';
 import { COLOR_RE, PALETTE } from '../palette.js';
 import { notFound, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
+import { body as formBody, str } from './form.js';
 
 const createSchema = z.object({
   name: z.string().trim().min(1).max(40),
@@ -20,7 +21,6 @@ const MSG = {
 } as const;
 type Field = 'name' | 'kind' | 'color';
 
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 export function categoriesRouter(ctx: RouteCtx): Router {
   const { repo } = ctx;
@@ -88,7 +88,7 @@ export function categoriesRouter(ctx: RouteCtx): Router {
   });
 
   router.post('/categories', (req, res) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
+    const body = formBody(req);
     const values = { name: str(body['name']), kind: str(body['kind']), color: str(body['color']) };
     const parsed = createSchema.safeParse(values);
     if (!parsed.success) return fail(req, res, values, fieldErrors(parsed.error.issues));
@@ -113,7 +113,7 @@ export function categoriesRouter(ctx: RouteCtx): Router {
   router.post('/categories/:id', (req, res) => {
     const cat = catOr404(req, res);
     if (!cat) return;
-    const body = (req.body ?? {}) as Record<string, unknown>;
+    const body = formBody(req);
     const values = { name: str(body['name']), kind: cat.kind, color: str(body['color']) };
     const parsed = editSchema.safeParse(values);
     if (!parsed.success) return fail(req, res, values, fieldErrors(parsed.error.issues), cat);

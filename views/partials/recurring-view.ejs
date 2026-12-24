@@ -20,19 +20,21 @@
             <span class="row-text">
               <strong<%- r.paused ? ' class="muted"' : '' %>><%= r.title %></strong>
               <small><%= r.schedule %><%= r.note ? ' · ' + r.note : '' %></small>
-              <small><%= r.paused ? 'Paused' : 'Next: ' + r.next %></small>
+              <small><%= r.paused ? (r.accountArchived ? 'Paused · the account is hidden' : 'Paused') : 'Next: ' + r.next %></small>
             </span>
             <span class="amt<%= r.kind === 'expense' ? '' : ' inc' %><%= r.paused ? ' muted' : '' %>"><%= r.kind === 'expense' ? '' : '+' %><%= money(r.amountCents) %></span>
           </a>
+          <% if (!(r.paused && r.accountArchived)) { %>
           <form method="post" action="/recurring/<%= r.id %>/<%= r.paused ? 'resume' : 'pause' %>"
                 hx-post="/recurring/<%= r.id %>/<%= r.paused ? 'resume' : 'pause' %>" hx-target="#recurring-view" hx-swap="outerHTML">
             <input type="hidden" name="_csrf" value="<%= csrf %>">
             <button type="submit" class="pill-btn"><%= r.paused ? 'Resume' : 'Pause' %></button>
           </form>
+          <% } %>
         </li>
       <% }); %>
     </ul>
     <p class="note">Repeating entries are added on their day, the next time you open the app. Pausing skips the dates while it's paused.</p>
-    <p class="note"><a class="text-link" href="/bills">See them on a calendar</a></p>
+    <p class="note"><a class="text-link" href="/bills?from=recurring">See them on a calendar</a></p>
   <% } %>
 </div>

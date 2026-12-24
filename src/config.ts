@@ -31,3 +31,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   return parsed.data;
 }
+
+/** A person's own currency and time zone, with the server's defaults filled in. */
+export interface Prefs {
+  currency: string;
+  timeZone: string;
+}
+
+/**
+ * The one place a person's saved currency / time zone (null = not chosen) falls back to the
+ * server's CURRENCY / TZ.
+ */
+export function prefsFor(
+  person: { currency: string | null; timeZone: string | null },
+  config: Pick<Config, 'CURRENCY' | 'TZ'>,
+): Prefs {
+  return { currency: person.currency ?? config.CURRENCY, timeZone: person.timeZone ?? config.TZ };
+}

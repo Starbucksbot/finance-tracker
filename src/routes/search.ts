@@ -5,6 +5,7 @@ import { centsToInput, parseAmount } from '../money.js';
 import { isDate } from '../months.js';
 import { isHtmx, renderSheet, safeBack, type RouteCtx } from './ctx.js';
 import { groupByDay } from './entries.js';
+import { str } from './form.js';
 
 /** Results per page ("Show more" appends the next ones). */
 export const SEARCH_PAGE = 50;
@@ -36,7 +37,7 @@ const optDate = z.string().trim().refine((s) => s === '' || isDate(s), 'Pick rea
 
 const searchSchema = z.object({
   q: z.string().trim().max(MAX_TEXT, `Keep the search under ${MAX_TEXT} characters.`),
-  kind: z.enum(['', 'all', 'expense', 'income']).transform((k) => (k === 'expense' || k === 'income' ? k : null)),
+  kind: z.enum(['', 'all', 'expense', 'income', 'refund']).transform((k) => (k === 'expense' || k === 'income' || k === 'refund' ? k : null)),
   cat: z.array(z.string().regex(/^\d{1,9}$/)).max(50).transform((a) => [...new Set(a.map(Number))]),
   min: optAmount,
   max: optAmount,
@@ -48,7 +49,6 @@ const searchSchema = z.object({
   .refine((f) => f.from === null || f.to === null || f.to <= `${Number(f.from.slice(0, 4)) + MAX_YEARS}${f.from.slice(4)}`,
     { message: `Pick dates at most ${MAX_YEARS} years apart.` });
 
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 function readQuery(req: Request): SearchValues {
   const q = req.query;
@@ -68,7 +68,7 @@ function readQuery(req: Request): SearchValues {
 function queryOf(v: SearchValues): string {
   const p = new URLSearchParams();
   if (v.q.trim()) p.set('q', v.q.trim());
-  if (v.kind === 'expense' || v.kind === 'income') p.set('kind', v.kind);
+  if (v.kind === 'expense' || v.kind === 'income' || v.kind === 'refund') p.set('kind', v.kind);
   for (const c of v.cat) p.append('cat', c);
   for (const k of ['min', 'max', 'from', 'to'] as const) if (v[k].trim()) p.set(k, v[k].trim());
   return p.toString();
@@ -89,7 +89,7 @@ export function searchRouter(ctx: RouteCtx): Router {
   };
 
   const filterCount = (v: SearchValues): number =>
-    (v.kind === 'expense' || v.kind === 'income' ? 1 : 0) + (v.cat.length ? 1 : 0)
+    (v.kind === 'expense' || v.kind === 'income' || v.kind === 'refund' ? 1 : 0) + (v.cat.length ? 1 : 0)
     + (v.min.trim() || v.max.trim() ? 1 : 0) + (v.from.trim() || v.to.trim() ? 1 : 0);
 
   function render(req: Request, res: Response, values: SearchValues, f: EntrySearch | null, error: string, page: number): void {

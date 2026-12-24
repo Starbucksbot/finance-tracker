@@ -5,6 +5,7 @@ import { centsToInput, parseAmount } from '../money.js';
 import { isDate, shortDate } from '../months.js';
 import { CADENCES, REPEAT_OPTIONS, scheduleFrom, scheduleLabel } from '../recurring.js';
 import { notFound, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
+import { body, moneyField, str } from './form.js';
 
 const MSG = {
   amount: 'Enter an amount like 12.50 (up to 100,000).',
@@ -18,14 +19,7 @@ type Field = keyof typeof MSG;
 type Errors = Partial<Record<Field | 'form', string>>;
 
 const editSchema = z.object({
-  amount: z.string().transform((s, ctx) => {
-    const cents = parseAmount(s);
-    if (cents === null) {
-      ctx.addIssue({ code: 'custom', message: 'bad amount' });
-      return z.NEVER;
-    }
-    return cents;
-  }),
+  amount: moneyField(parseAmount, 'bad amount'),
   categoryId: z.string(),
   note: z.string().trim().max(200),
   cadence: z.enum(CADENCES),
@@ -40,7 +34,6 @@ interface Values {
   nextDate: string;
 }
 
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 /** "Groceries", or "Add to Rainy day" for a deposit rule. */
 export const ruleTitle = (r: Pick<RecurringRule, 'kind' | 'accountName' | 'categoryName'>): string =>
@@ -112,7 +105,7 @@ export function recurringRouter(ctx: RouteCtx): Router {
   router.post('/recurring/:id', (req, res) => {
     const r = ruleOr404(req, res);
     if (!r) return;
-    const b = (req.body ?? {}) as Record<string, unknown>;
+    const b = body(req);
     const values: Values = {
       amount: str(b['amount']),
       categoryId: r.kind === 'deposit' ? '' : str(b['categoryId']),

@@ -2,10 +2,13 @@ import { Router, type Request, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import {
   CHOOSE_PASSWORD_PATH,
+  clearSessionCookie,
+  type CookieNames,
   hashPassword,
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
   newCsrfToken,
+  signedInUser,
   TOO_MANY_MESSAGE,
   verifyPassword,
 } from '../auth.js';
@@ -15,6 +18,7 @@ interface Deps {
   authRepo: AuthRepo;
   log: (msg: string) => void;
   failDelayMs: number;
+  cookies: CookieNames;
 }
 
 interface FieldErrors {
@@ -33,11 +37,11 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
  * - any other time, from More: change it, after typing the current one.
  * Either way the new password signs this person out on every other device.
  */
-export function passwordRouter({ authRepo, log, failDelayMs }: Deps): Router {
+export function passwordRouter({ authRepo, log, failDelayMs, cookies }: Deps): Router {
   const router = Router();
 
   const render = (req: Request, res: Response, status: number, errors: FieldErrors = {}, done = false): void => {
-    const user = res.locals['user'] as { username: string; mustChangePassword: boolean };
+    const user = signedInUser(res);
     res.status(status).render('password', {
       title: user.mustChangePassword ? 'Choose your password' : 'Change password',
       tab: 'more',
@@ -65,18 +69,18 @@ export function passwordRouter({ authRepo, log, failDelayMs }: Deps): Router {
     standardHeaders: true,
     legacyHeaders: false,
     skipSuccessfulRequests: true,
-    requestWasSuccessful: (_req, res) => res.locals['wrongCurrent'] !== true,
-    skip: (_req, res) => (res.locals['user'] as { mustChangePassword?: boolean }).mustChangePassword === true,
+    requestWasSuccessful: (_req, res) => res.locals.wrongCurrent !== true,
+    skip: (_req, res) => signedInUser(res).mustChangePassword,
     keyGenerator: (req) => `session:${req.sessionID}`,
     handler: (req, res) => {
-      log(`password change blocked (rate limit) user=${String((res.locals['user'] as { username: string }).username)} ip=${req.ip}`);
+      log(`password change blocked (rate limit) user=${signedInUser(res).username} ip=${req.ip}`);
       render(req, res, 429, { form: TOO_MANY_MESSAGE });
     },
   });
 
   router.post(CHOOSE_PASSWORD_PATH, wrongCurrentLimiter, async (req, res, next) => {
     try {
-      const signedIn = res.locals['user'] as { id: number };
+      const signedIn = signedInUser(res);
       const user = authRepo.getUser(signedIn.id);
       if (!user) return res.redirect(302, '/login');
       const body = req.body as Record<string, unknown>;
@@ -84,7 +88,7 @@ export function passwordRouter({ authRepo, log, failDelayMs }: Deps): Router {
 
       // A temporary password was just typed on the login page; asking again adds nothing.
       if (!user.mustChangePassword && !(await verifyPassword(current, user.passwordHash))) {
-        res.locals['wrongCurrent'] = true;
+        res.locals.wrongCurrent = true;
         log(`password change failed (wrong current password) user=${user.username} ip=${req.ip}`);
         await sleep(failDelayMs);
         return render(req, res, 401, { current: "That isn't your current password." });
@@ -112,7 +116,7 @@ export function passwordRouter({ authRepo, log, failDelayMs }: Deps): Router {
         log(`password change dropped (account changed meanwhile) user=${user.username} ip=${req.ip}`);
         return req.session.destroy((err) => {
           if (err) return next(err);
-          res.clearCookie('fin.sid');
+          clearSessionCookie(res, cookies);
           res.redirect(303, '/login');
         });
       }

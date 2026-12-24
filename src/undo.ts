@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { UndoEntry } from './db/repo.js';
 
-/** How long an Undo stays good on the server (the toast offers it for 6 s). */
+/** How long an Undo stays good on the server (the toast shows Undo for about 10 s, longer while it is touched or focused). */
 export const UNDO_TTL_MS = 10 * 60 * 1000;
 
 const payloadSchema = z.object({
@@ -13,15 +13,17 @@ const payloadSchema = z.object({
   n: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
   e: z.object({
     id: z.number().int().positive(),
-    kind: z.enum(['expense', 'income']),
+    kind: z.enum(['expense', 'income', 'refund', 'deposit', 'withdrawal']),
     date: z.string().max(10),
     amountCents: z.number().int(),
-    categoryId: z.number().int().positive(),
+    // null for money added to / taken out of savings (they have an account instead)
+    categoryId: z.number().int().positive().nullable(),
     accountId: z.number().int().positive().nullable(),
     note: z.string().max(200),
     recurringId: z.number().int().positive().nullable(),
     // Left out by tokens made before splits existed (they stay good for their 10 minutes).
     splitId: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/).nullable().optional(),
+    imported: z.boolean().optional(),
   }),
 });
 

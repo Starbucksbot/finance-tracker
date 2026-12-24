@@ -104,6 +104,12 @@ export const shiftDay = (date: string, delta: number): string =>
   new Date(asUtc(date).getTime() + delta * 86_400_000).toISOString().slice(0, 10);
 export const nextDay = (date: string): string => shiftDay(date, 1);
 
+/** The last day of a month ('2026-02' → '2026-02-28'). */
+export const lastDayOf = (m: Month): string => shiftDay(monthEnd(m), -1);
+
+/** A moment as SQLite's datetime('now') writes it: 'YYYY-MM-DD HH:MM:SS' (UTC). */
+export const sqlTime = (at: Date | number): string => new Date(at).toISOString().slice(0, 19).replace('T', ' ');
+
 /** "March 2026" */
 export function monthLabel(month: Month): string {
   return utcFmt({ month: 'long', year: 'numeric' }).format(asUtc(`${month}-01`));

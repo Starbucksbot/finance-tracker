@@ -181,9 +181,11 @@ describe('review fixes', () => {
     me.recordDeposit({ accountId: id, amountCents: 1_000_000, date: '2026-01-20' }, T);
     const after = interestRows(db, id);
     expect(after.map((r) => r.date)).toEqual(['2026-02-01', '2026-03-01']);
-    expect(after[0]!.amount_cents).toBeGreaterThan(before[0]! * 1.9); // on twice the balance
-    // the same when a withdrawal is back-dated
-    me.recordWithdrawal({ accountId: id, amountCents: 1_000_000, date: '2026-01-25' }, T);
+    // Feb 1 pays on January's average daily balance: the extra money was there 12 of 31 days
+    expect(after[0]!.amount_cents).toBe(Math.round(before[0]! * (1 + 12 / 31)));
+    expect(after[1]!.amount_cents).toBeGreaterThan(before[1]! * 1.9); // all of February on twice the balance
+    // the same when a withdrawal is back-dated to the same day
+    me.recordWithdrawal({ accountId: id, amountCents: 1_000_000, date: '2026-01-20' }, T);
     expect(interestRows(db, id).map((r) => r.amount_cents)).toEqual(before);
   });
 
@@ -251,7 +253,7 @@ describe('Savings tab', () => {
     expect(add.status).toBe(200);
     expect(add.headers['hx-trigger']).toBe('closeSheet');
     expect(add.text).toContain('Ally HYSA');
-    expect(add.text).toContain('4.20% APY');
+    expect(add.text).toContain('4.20% interest a year');
     const id = lastAccountId(db);
     expect((await me.post(`/savings/accounts/${id}/add`, { amount: '250', date: '2026-03-18', note: 'paycheck' })).status).toBe(303);
     const page = (await me.get('/savings')).text;
@@ -275,7 +277,7 @@ describe('Savings tab', () => {
     const { me, db } = await two();
     const res = await me.post('/savings/accounts', { kind: 'savings', name: 'S', balance: '100', rate: '4.255' }, true);
     expect(res.status).toBe(400);
-    expect(res.text).toContain('Enter the APY as a percent');
+    expect(res.text).toContain('Enter the yearly interest rate as a percent');
     expect((await me.post('/savings/accounts', { kind: 'checking', name: 'S', balance: '100', rate: '' })).status).toBe(400);
     expect((await me.post('/savings/accounts', { kind: 'savings', name: '', balance: '100', rate: '' })).status).toBe(400);
     expect(db.prepare('SELECT COUNT(*) AS n FROM accounts').get()).toEqual({ n: 0 });

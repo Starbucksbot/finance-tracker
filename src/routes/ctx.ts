@@ -1,14 +1,10 @@
 import type { Request, Response } from 'express';
-import type { Config } from '../config.js';
+import type { Config, Prefs } from '../config.js';
 import type { Repo } from '../db/repo.js';
 import { formatCents } from '../money.js';
 import { isMonth, todayIn, type Month } from '../months.js';
 
-/** The signed-in person's own currency and time zone (the server's defaults filled in). */
-export interface Prefs {
-  currency: string;
-  timeZone: string;
-}
+export type { Prefs } from '../config.js';
 
 /** What every signed-in page needs: the person's data, and "today" in their time zone. */
 export interface RouteCtx {
@@ -26,6 +22,8 @@ export interface RouteCtx {
   monthOr(v: unknown): Month;
   /** The signed-in person's id (throws outside a signed-in request). */
   userId(): number;
+  /** The signed-in person's own currency and time zone (the server's defaults filled in). */
+  prefs(): Prefs;
 }
 
 export function makeRouteCtx(
@@ -49,6 +47,10 @@ export function makeRouteCtx(
       const id = prefs().id;
       if (id === undefined) throw new Error('no one is signed in');
       return id;
+    },
+    prefs: () => {
+      const { currency, timeZone } = prefs();
+      return { currency, timeZone };
     },
   };
 }

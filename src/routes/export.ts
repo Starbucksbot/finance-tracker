@@ -1,5 +1,5 @@
 import { Router, type Request } from 'express';
-import { buildCsv, csvFilename } from '../csv.js';
+import { buildCsv, csvFilename, csvRowOf } from '../csv.js';
 import { isMonth, monthLabel, monthName, shiftMonth, type Month } from '../months.js';
 import { isHtmx, renderError, type RouteCtx } from './ctx.js';
 
@@ -27,7 +27,7 @@ export function exportRouter(ctx: RouteCtx): Router {
   function summary(req: Request): Record<string, unknown> {
     const r = range(req);
     if (!r) return { error: RANGE_ERROR };
-    const n = repo.countEntriesBetween(r.from, r.to);
+    const n = repo.countExportBetween(r.from, r.to);
     return { count: n, what: describe(r.from, r.to), filename: csvFilename(r.from, r.to) };
   }
 
@@ -67,7 +67,7 @@ export function exportRouter(ctx: RouteCtx): Router {
       renderError(res, 400, 'Check the months', RANGE_ERROR);
       return;
     }
-    const csv = buildCsv(repo.listEntriesBetween(r.from, r.to));
+    const csv = buildCsv(repo.exportEntriesBetween(r.from, r.to).map(csvRowOf));
     res
       .status(200)
       .set({

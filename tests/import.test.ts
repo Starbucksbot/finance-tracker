@@ -525,10 +525,16 @@ describe('import: confirm checks', () => {
     expect(t.entries()).toHaveLength(n);
   });
 
-  it('imported entries count for the streak', async () => {
+  it("imported entries don't count for the streak (owner decision 2026-12-23), even re-imported ones", async () => {
     const t = await setup();
     await importAll(t, 'Date,Description,Amount\n2026-12-21,Shop,-1.00\n2026-12-22,Shop,-2.00\n');
-    expect(t.repo.activityDates('2026-12-22')).toEqual(expect.arrayContaining(['2026-12-21', '2026-12-22']));
+    expect(t.entries().length).toBeGreaterThanOrEqual(2);
+    expect(t.repo.activityDates('2026-12-22')).toEqual([]);
+    expect(t.repo.isActivityDay('2026-12-22')).toBe(false);
+    // an entry typed in by hand still counts
+    const cat = t.repo.listCategories({ kind: 'expense' })[0]!;
+    t.repo.createEntry({ date: '2026-12-22', amountCents: 100, categoryId: cat.id, note: '' });
+    expect(t.repo.activityDates('2026-12-22')).toEqual(['2026-12-22']);
   });
 
   it('descriptions are shown escaped and exported with the formula guard', async () => {

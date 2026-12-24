@@ -24,7 +24,7 @@ describe('dailyAmount (repo)', () => {
     const { me } = repos();
     spend(me, '2026-12-01', 5000);
     expect(me.dailyAmount('2026-12-22')).toEqual({
-      monthBudgetCents: 0, dailyCents: null, leftTodayCents: null, daysLeft: 10, spentTodayCents: 0,
+      billsCents: 0, monthBudgetCents: 0, dailyCents: null, leftTodayCents: null, daysLeft: 10, spentTodayCents: 0,
     });
   });
 
@@ -96,19 +96,6 @@ describe('dailyAmount (repo)', () => {
     expect(me.dailyAmount('2026-12-22')).toMatchObject({ monthBudgetCents: 10_000, spentTodayCents: 0 });
     expect(sam.dailyAmount('2026-12-22')).toMatchObject({ monthBudgetCents: 99_000, spentTodayCents: 5_000 });
   });
-
-  it('todaySummary uses the same allowance', () => {
-    const { me } = repos();
-    me.setBudget(cat(me, 'Groceries'), '2026-12', 31_000);
-    spend(me, '2026-12-05', 7_000, 'Rent');
-    spend(me, '2026-12-22', 200);
-    const { monthBudgetCents, dailyCents, leftTodayCents, daysLeft } = me.todaySummary('2026-12-22');
-    const a = me.dailyAmount('2026-12-22');
-    expect({ monthBudgetCents, dailyCents, leftTodayCents, daysLeft }).toEqual({
-      monthBudgetCents: a.monthBudgetCents, dailyCents: a.dailyCents, leftTodayCents: a.leftTodayCents, daysLeft: a.daysLeft,
-    });
-    expect(me.todaySummary('2026-12-22').spentThisMonthCents).toBe(7_200); // all spending still shown there
-  });
 });
 
 /** An app at a fixed moment (UTC), two people signed in. */
@@ -131,7 +118,8 @@ describe('Home daily card', () => {
     spend(h.myRepo, '2026-12-01', 1_000);
     spend(h.myRepo, '2026-12-22', 400);
     const html = (await h.me.get('/')).text;
-    expect(html).toMatch(/<div class="day-card">\s*<strong>\$26\.00 left today<\/strong>\s*<small>\$30\.00 a day for the 10 days left · \$4\.00 spent today<\/small>/);
+    expect(html).toMatch(/<div class="day-card">\s*<h2 id="h-left" class="pace-lab">Left for today<\/h2>\s*<div class="pace-big-row">\s*<strong class="pace-big">\$26\.00<\/strong>/);
+    expect(html).toContain('<p class="pace-sub">$30.00 a day for the 10 days left · $4.00 spent today</p>');
     expect(html).not.toContain('Set budgets to see a daily amount');
   });
 
@@ -141,7 +129,7 @@ describe('Home daily card', () => {
     spend(h.myRepo, '2026-12-01', 9_900);
     spend(h.myRepo, '2026-12-22', 610);
     const html = (await h.me.get('/')).text;
-    expect(html).toMatch(/<div class="day-card over">\s*<strong>\$6\.00 over today<\/strong>/);
+    expect(html).toMatch(/<div class="day-card over">\s*<h2 id="h-left" class="pace-lab">Over for today by<\/h2>\s*<div class="pace-big-row">\s*<strong class="pace-big">\$6\.00<\/strong>/);
     expect(html).toContain('$0.10 a day for the 10 days left');
   });
 
@@ -149,7 +137,7 @@ describe('Home daily card', () => {
     const h = await app('2026-12-31T08:00:00Z');
     h.myRepo.setBudget(cat(h.myRepo, 'Groceries'), '2026-12', 5_000);
     const html = (await h.me.get('/')).text;
-    expect(html).toContain('$50.00 left today');
+    expect(html).toContain('<strong class="pace-big">$50.00</strong>');
     expect(html).toContain('$50.00 for the last day of the month · nothing spent today');
   });
 
@@ -161,7 +149,7 @@ describe('Home daily card', () => {
     spend(h.myRepo, '2026-11-10', 100); // $154 left → carried
     const html = (await h.me.get('/')).text;
     // (15,500 + 15,400) / 31 days = 996.77… → $9.96
-    expect(html).toContain('$9.96 left today');
+    expect(html).toContain('<strong class="pace-big">$9.96</strong>');
   });
 
   it('no budgets: a link to set them instead', async () => {
@@ -199,5 +187,84 @@ describe('Home daily card', () => {
     expect(mine).toContain('Set budgets to see a daily amount');
     expect(mine).not.toContain('$12.34');
     expect((await h.sam.get('/')).text).toContain('$12.34 spent today');
+  });
+});
+
+describe('daily amount fixes (2026-12-23)', () => {
+  it('a bill set up with Repeat is set aside in the month it is set up, not counted as everyday spending', async () => {
+    const h = await app('2026-12-01T12:00:00Z');
+    h.myRepo.setBudget(cat(h.myRepo, 'Rent'), '2026-12', 150_000);
+    h.myRepo.setBudget(cat(h.myRepo, 'Groceries'), '2026-12', 60_000);
+    const res = await h.me.post('/entries', {
+      type: 'expense', amount: '1500', date: '2026-12-01', categoryId: String(cat(h.myRepo, 'Rent')), note: 'rent', repeat: 'monthly',
+    });
+    expect(res.status).toBe(303);
+    // the hand-entered first occurrence is remembered on the new rule (and stays typed in)
+    const rule = h.myRepo.listRecurring()[0]!;
+    expect(rule.nextDate).toBe('2027-01-01');
+    const first = h.db.prepare("SELECT id, recurring_id AS r FROM entries WHERE note = 'rent'").all() as Array<{ id: number; r: number | null }>;
+    expect(first).toHaveLength(1);
+    expect(first[0]!.r).toBeNull();
+    expect(h.db.prepare('SELECT first_entry_id FROM recurring WHERE id = ?').pluck().get(rule.id)).toBe(first[0]!.id);
+    const a = h.myRepo.dailyAmount('2026-12-01');
+    expect(a).toMatchObject({ billsCents: 150_000, monthBudgetCents: 60_000, spentTodayCents: 0, dailyCents: Math.floor(60_000 / 31) });
+    expect(a.leftTodayCents).toBeGreaterThan(0);
+    expect((await h.me.get('/')).text).not.toContain('over today');
+    // only this person's entry is linked, and an entry of another kind never is
+    const salary = h.myRepo.createEntry({ date: '2026-12-01', amountCents: 100, categoryId: cat(h.myRepo, 'Salary'), note: 'x' });
+    const r2 = h.myRepo.createRecurring({ kind: 'expense', amountCents: 100, categoryId: cat(h.myRepo, 'Rent'), note: '', cadence: 'monthly', day: 1, nextDate: '2027-01-01', firstEntryId: salary });
+    if (!r2.ok) throw new Error('rule');
+    expect(h.db.prepare('SELECT first_entry_id FROM recurring WHERE id = ?').pluck().get(r2.id)).toBeNull();
+    const samEntry = h.samRepo.createEntry({ date: '2026-12-01', amountCents: 100, categoryId: cat(h.samRepo, 'Rent'), note: '' });
+    const r3 = h.myRepo.createRecurring({ kind: 'expense', amountCents: 100, categoryId: cat(h.myRepo, 'Rent'), note: '', cadence: 'monthly', day: 1, nextDate: '2027-01-01', firstEntryId: samEntry });
+    if (!r3.ok) throw new Error('rule');
+    expect(h.db.prepare('SELECT first_entry_id FROM recurring WHERE id = ?').pluck().get(r3.id)).toBeNull();
+    // Sam's own daily amount is untouched by it
+    expect(h.samRepo.dailyAmount('2026-12-01').billsCents).toBe(0);
+    // deleting the rule makes the entry everyday spending again (as with its repeats)
+    h.myRepo.deleteRecurring(r2.id);
+    h.myRepo.deleteRecurring(r3.id);
+    h.myRepo.deleteRecurring(rule.id);
+    expect(h.myRepo.dailyAmount('2026-12-01')).toMatchObject({ billsCents: 0, monthBudgetCents: 210_000 });
+  });
+
+  it('a refund bigger than the month\'s spending in a category adds nothing beyond its budget', () => {
+    const { me } = repos();
+    const g = cat(me, 'Groceries');
+    me.setBudget(g, '2026-12', 60_000);
+    spend(me, '2026-11-20', 30_000); // bought last month
+    me.createEntry({ date: '2026-12-02', amountCents: 20_000, categoryId: g, note: '', kind: 'refund' });
+    expect(me.dailyAmount('2026-12-03')).toMatchObject({ monthBudgetCents: 60_000, dailyCents: Math.floor(60_000 / 29) });
+    // a refund today bigger than the month's spending: today's spending can't go below what was spent
+    spend(me, '2026-12-04', 5_000);
+    me.createEntry({ date: '2026-12-05', amountCents: 10_000, categoryId: g, note: '', kind: 'refund' });
+    const a = me.dailyAmount('2026-12-05');
+    // before today: 5,000 − 20,000 → 0; with today's refund still 0, so today's net is 0
+    expect(a.spentTodayCents).toBe(0);
+    expect(a.dailyCents).toBe(Math.floor(60_000 / 27));
+    // a refund today of this month's spending lowers today's spending
+    const b = repos().me;
+    const gb = cat(b, 'Groceries');
+    b.setBudget(gb, '2026-12', 60_000);
+    spend(b, '2026-12-04', 5_000);
+    b.createEntry({ date: '2026-12-05', amountCents: 2_000, categoryId: gb, note: '', kind: 'refund' });
+    expect(b.dailyAmount('2026-12-05').spentTodayCents).toBe(-2_000);
+  });
+});
+
+describe('Home "Left over this month"', () => {
+  it('says how much of the month went into (or came out of) savings', async () => {
+    const h = await app('2026-12-22T12:00:00Z');
+    let html = (await h.me.get('/')).text;
+    expect(html).not.toContain('Put into savings');
+    const acc = h.myRepo.createAccount({ name: 'HYSA', kind: 'savings', openingCents: 50_000 }, '2026-12-01');
+    if (!acc.ok) throw new Error('acct');
+    h.myRepo.recordDeposit({ accountId: acc.id, amountCents: 25_000, date: '2026-12-10' }, '2026-12-22');
+    html = (await h.me.get('/')).text;
+    expect(html).toContain('<small>Put into savings: $250.00</small>');
+    h.myRepo.recordWithdrawal({ accountId: acc.id, amountCents: 40_000, date: '2026-12-11' }, '2026-12-22');
+    expect((await h.me.get('/')).text).toContain('<small>Taken out of savings: $150.00</small>');
+    // another person's savings never show
+    expect((await h.sam.get('/')).text).not.toContain('savings:');
   });
 });

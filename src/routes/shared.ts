@@ -5,6 +5,7 @@ import { centsToInput, parseBalance } from '../money.js';
 import { isMonth, monthShort } from '../months.js';
 import { isHtmx, notFound, renderError, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
 import { savingsLocals } from './savings.js';
+import { body, errorsFrom as fieldErrors, str, type FieldErrors } from './form.js';
 
 /**
  * Shared household goals, in the Savings tab under "Shared goals". Opt-in: everyone sees the
@@ -19,12 +20,10 @@ const MSG = {
   target: 'Enter the amount you want to reach together, like 10000.',
   byMonth: 'Pick a month, or leave it empty.',
   accountId: 'Pick one of your savings or investment accounts.',
+  currency: 'The people in this goal use another currency. Amounts are never converted, so you can join only with the same currency (More → Settings).',
 } as const;
 
-type Errors = Partial<Record<string, string>>;
-
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-const body = (req: Request): Record<string, unknown> => (req.body ?? {}) as Record<string, unknown>;
+type Errors = FieldErrors;
 
 const target = z.string().transform((s, c) => {
   const v = parseBalance(s);
@@ -43,14 +42,7 @@ const goalSchema = z.object({
 const accountField = z.string().regex(/^(|[1-9]\d{0,9})$/);
 const joinSchema = z.object({ accountId: z.string().regex(/^[1-9]\d{0,9}$/) });
 
-function errorsFrom(issues: Array<{ path: PropertyKey[] }>): Errors {
-  const errors: Errors = {};
-  for (const i of issues) {
-    const f = String(i.path[0] ?? 'form');
-    if (!errors[f]) errors[f] = (MSG as Record<string, string>)[f] ?? 'Check this field.';
-  }
-  return errors;
-}
+const errorsFrom = (issues: Array<{ path: PropertyKey[] }>): Errors => fieldErrors(MSG, issues);
 
 export function sharedGoalsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
   const { repo } = ctx;
@@ -150,6 +142,7 @@ export function sharedGoalsRouter(ctx: RouteCtx, household: HouseholdRepo): Rout
     const r = household.join(ctx.userId(), g.id, Number(p.data.accountId));
     if (r === 'not_found') return notFound(res, 'shared goal');
     if (r === 'bad_account') return sheetFail(req, res, 'shared-join', joinForm(g, values, { accountId: MSG.accountId }));
+    if (r === 'other_currency') return sheetFail(req, res, 'shared-join', joinForm(g, values, { accountId: MSG.currency }));
     done(req, res);
   });
 
@@ -180,6 +173,22 @@ export function sharedGoalsRouter(ctx: RouteCtx, household: HouseholdRepo): Rout
     if (r === 'forbidden') return renderError(res, 403, 'Not yours to change', 'Only the person who started this shared goal can rename or remove it.');
     if (r !== 'ok') return sheetFail(req, res, 'shared-goal-form', goalForm(values, r === 'duplicate' ? { name: MSG.duplicate } : { target: MSG.target }, g));
     done(req, res);
+  });
+
+  /** Removing a shared goal asks first: it goes for everyone in it, and there's no undo. */
+  router.get('/savings/shared/:id/archive', (req, res) => {
+    const g = creatorOr403(req, res);
+    if (!g) return;
+    const who = g.members.length > 0 ? ` (${g.members.join(', ')})` : '';
+    renderSheet(req, res, 'confirm-delete', {
+      title: `Remove “${g.name}” for everyone?`,
+      tab: 'savings',
+      note: `It disappears for everyone in it${who}. Nobody's accounts or money change.`,
+      action: `/savings/shared/${g.id}/archive`,
+      target: '#savings-view',
+      button: 'Remove for everyone',
+      keepHref: `/savings/shared/${g.id}/edit`,
+    });
   });
 
   router.post('/savings/shared/:id/archive', (req, res) => {

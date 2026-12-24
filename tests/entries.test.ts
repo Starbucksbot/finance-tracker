@@ -56,7 +56,7 @@ describe('entries: validation → 400', () => {
     ['unknown category', { categoryId: '9999' }, 'Pick a category.'],
     ['missing category', { categoryId: '' }, 'Pick a category.'],
     ['kind mismatch', { type: 'income' }, 'for expenses'],
-    ['bad type', { type: 'gift' }, 'Choose Expense or Income.'],
+    ['bad type', { type: 'gift' }, 'Choose Expense, Refund or Income.'],
     ['long note', { note: 'x'.repeat(201) }, 'under 200'],
   ];
   it.each(bad)('%s', async (_name, over, message) => {
@@ -227,16 +227,17 @@ describe('categories', () => {
 });
 
 describe('editing an entry tied to a card', () => {
-  it("says so instead of pretending, when the change doesn't fit (income on a card)", async () => {
+  it('turning card spending into income takes it off the card (income never goes on a card)', async () => {
     const s = await signIn();
     const repo = createRepo(s.db, s.userId);
     const c = (n: string) => repo.listCategories().find((x) => x.name === n)!.id;
     const card = repo.createAccount({ name: 'Visa', kind: 'card', openingCents: 0 }, '2026-03-01');
     if (!card.ok) throw new Error('card');
     const id = repo.createEntry({ date: '2026-03-02', amountCents: 300, categoryId: c('Groceries'), note: '', accountId: card.id });
-    const res = await s.post(`/entries/${id}`, { type: 'income', amount: '3', date: '2026-03-02', categoryId: String(c('Salary')), month: '2026-03' });
-    expect(res.status).toBe(400);
-    expect(res.text).toContain('Couldn&#39;t save');
-    expect(repo.getEntry(id)?.categoryKind).toBe('expense');
+    // the (hidden) picker still says Visa: ignored for income
+    const res = await s.post(`/entries/${id}`, { type: 'income', amount: '3', date: '2026-03-02', categoryId: String(c('Salary')), month: '2026-03', accountId: String(card.id) });
+    expect(res.status).toBe(303);
+    expect(repo.getEntry(id)).toMatchObject({ categoryKind: 'income', accountId: null });
+    expect(repo.getAccount(card.id, '2026-03-05')!.balanceCents).toBe(0);
   });
 });

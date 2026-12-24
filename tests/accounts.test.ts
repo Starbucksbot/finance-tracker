@@ -90,7 +90,8 @@ describe('accounts: each person sees only their own money', () => {
     expect(rb.getEntry(e)).toBeUndefined();
     expect(rb.updateEntry(e, { date: '2026-03-01', amountCents: 1, categoryId: rb.listCategories()[0]!.id, note: '' })).toBe(false);
     expect(ra.updateEntry(e, { date: '2026-03-01', amountCents: 1, categoryId: rb.listCategories()[0]!.id, note: '' })).toBe(false);
-    expect(rb.deleteEntry(e)).toBe(false);
+    expect(rb.deleteEntryForUndo(e)).toBeUndefined();
+    expect(ra.getEntry(e)).toBeDefined();
     rb.setBudget(aCat, '2026-03', 500);
     expect(db.prepare('SELECT COUNT(*) AS n FROM budgets').get()).toEqual({ n: 0 });
     expect(rb.setArchived(aCat, true)).toBe(false);
@@ -113,7 +114,7 @@ describe('accounts: signing in', () => {
     const a = (await attempt(app, 'whatever', undefined, 'me')).res;
     const b = (await attempt(app, 'whatever', undefined, 'ghost')).res;
     expect(a.status).toBe(b.status);
-    const strip = (t: string) => t.replace(/[0-9a-f]{64}/g, 'TOKEN').replace(/value="(me|ghost)"/, '');
+    const strip = (t: string) => t.replace(/[0-9a-f]{64,}/g, 'TOKEN').replace(/value="(me|ghost)"/, '');
     expect(strip(a.text)).toBe(strip(b.text));
   });
 

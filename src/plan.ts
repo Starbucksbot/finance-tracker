@@ -16,6 +16,18 @@ export const monthlyInterest = (owedCents: number, aprBp: number): number =>
 export const savingsInterest = (balanceCents: number, apyBp: number): number =>
   balanceCents > 0 && apyBp > 0 ? Math.round(balanceCents * ((1 + apyBp / 10_000) ** (1 / 12) - 1)) : 0;
 
+/**
+ * The average daily balance over a month of `days` days: `startCents` held from the 1st, and
+ * each change counted from its own day on (a change on day d is there for days − d + 1 days).
+ * Savings interest is paid on this, so money that came in on the 31st earns one day's worth,
+ * not a whole month's. Rounded down.
+ */
+export function averageDailyBalance(startCents: number, changes: ReadonlyArray<{ day: number; cents: number }>, days: number): number {
+  let total = startCents * days;
+  for (const c of changes) total += c.cents * (days - Math.min(days, Math.max(1, c.day)) + 1);
+  return Math.floor(total / days);
+}
+
 /** No plan that takes longer than this is shown as a date. */
 const MAX_PAYOFF_MONTHS = 600;
 
@@ -192,14 +204,20 @@ export interface BudgetMonth extends BudgetMonthIn {
  * before; a month with no limit ends the chain (the next month starts again from 0). Only unspent
  * money carries: going over never lowers the next month. Months before `rolloverFrom` (or all of
  * them when it's null) carry nothing. The list must start no later than `rolloverFrom` for months
- * after it to get their carry; a gap in the list is treated as a reset.
+ * after it to get their carry; a gap in the list is treated as a reset. With `rolloverUntil`,
+ * rollover is off again from that month on (it carries nothing, nor does any month after it).
  */
-export function rolloverMonths(months: readonly BudgetMonthIn[], rolloverFrom: Month | null): BudgetMonth[] {
+export function rolloverMonths(
+  months: readonly BudgetMonthIn[],
+  rolloverFrom: Month | null,
+  rolloverUntil: Month | null = null,
+): BudgetMonth[] {
   const out: BudgetMonth[] = [];
   let prev: BudgetMonth | undefined;
   for (const m of months) {
     let carryCents = 0;
-    if (rolloverFrom !== null && m.month > rolloverFrom && prev !== undefined && prev.availableCents !== null
+    if (rolloverFrom !== null && m.month > rolloverFrom && (rolloverUntil === null || m.month < rolloverUntil)
+        && prev !== undefined && prev.availableCents !== null
         && shiftMonth(prev.month, 1) === m.month) {
       carryCents = Math.max(0, prev.availableCents - prev.spentCents);
     }

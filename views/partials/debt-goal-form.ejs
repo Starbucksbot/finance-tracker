@@ -1,0 +1,24 @@
+<div class="sheet-head">
+  <h2><%= title %></h2>
+  <a class="icon-btn" href="/savings/debts/<%= d.id %>" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<form method="post" action="<%= action %>" hx-post="<%= action %>" hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <% if (errors.form) { %><p class="msg msg-error" role="alert"><%= errors.form %></p><% } %>
+  <p class="hint">You owe <%= money(d.owedCents) %> on <%= d.name %>. <%= d.payoffText %></p>
+
+  <label class="lab" for="pg-by">Paid off by (optional)</label>
+  <input id="pg-by" class="field<%= errors.byMonth ? ' has-error' : '' %>" type="month" name="byMonth" <% if (!goal) { %>min="<%= thisMonth %>" <% } %>value="<%= values.byMonth %>">
+  <% if (errors.byMonth) { %><p class="msg msg-error" role="alert"><%= errors.byMonth %></p><% } %>
+  <p class="hint">With a date, you'll see whether you're on track and how much to pay each month to make it.</p>
+
+  <label class="lab" for="pg-name">Name (optional)</label>
+  <input id="pg-name" class="field<%= errors.name ? ' has-error' : '' %>" name="name" maxlength="40" autocomplete="off" placeholder="Debt-free" value="<%= values.name %>">
+  <% if (errors.name) { %><p class="msg msg-error" role="alert"><%= errors.name %></p><% } %>
+
+  <button type="submit" class="btn btn-primary">Save</button>
+</form>
+<% if (goal) { %>
+  <a class="btn btn-danger sheet-link btn-apart" href="/savings/debts/<%= d.id %>/goal/delete"
+     hx-get="/savings/debts/<%= d.id %>/goal/delete" hx-target="#sheet-body">Delete this goal</a>
+<% } %>

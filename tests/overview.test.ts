@@ -44,9 +44,7 @@ describe('GET /', () => {
     expect(html).toContain('<em>25%</em>');
     expect(html).toContain(`<li class="cat-${rent}">`);
     expect(html).toMatch(/<progress class="share" max="100" value="75"/);
-    expect(html).not.toContain('data-chart');
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/);
-    expect(html).not.toContain('chart');
   });
 
   it('last 12 months: newest first, linked, with a bar scaled to the biggest month', async () => {

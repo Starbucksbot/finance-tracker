@@ -60,8 +60,8 @@ describe('entries', () => {
     expect(repo.listEntries('2026-03').map((e) => e.note)).toEqual(['b', 'a']);
     expect(repo.updateEntry(a, { date: '2026-03-20', amountCents: 150, categoryId: cat('Rent').id, note: 'x' })).toBe(true);
     expect(repo.getEntry(a)).toMatchObject({ date: '2026-03-20', amountCents: 150, categoryName: 'Rent' });
-    expect(repo.deleteEntry(a)).toBe(true);
-    expect(repo.deleteEntry(a)).toBe(false);
+    expect(repo.deleteEntryForUndo(a)).toMatchObject({ id: a, amountCents: 150 });
+    expect(repo.deleteEntryForUndo(a)).toBeUndefined();
   });
   it('database rejects bad rows', () => {
     const base = { date: '2026-03-02', amountCents: 100, categoryId: cat('Rent').id, note: '' };
@@ -225,7 +225,7 @@ describe('budgets', () => {
     repo.setBudget(cat('Rent').id, '2026-12', 31000);
     add('2026-11-03', 30000, 'Groceries'); // $10 carried into December
     add('2026-12-01', 1000, 'Groceries');
-    const t = repo.todaySummary('2026-12-02');
+    const t = repo.dailyAmount('2026-12-02');
     expect(t.monthBudgetCents).toBe(31000 + 1000 + 31000);
     expect(t.daysLeft).toBe(30);
     expect(t.dailyCents).toBe(Math.floor((63000 - 1000) / 30));

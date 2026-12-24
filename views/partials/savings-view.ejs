@@ -1,11 +1,12 @@
 <div id="savings-view">
-  <h1>Savings</h1>
+  <h1>Money</h1>
   <%- include('celebrate') %>
 
+  <h2 class="sec-h">Savings &amp; investments</h2>
   <% if (!accounts.length && !hidden.length) { %>
     <div class="empty">
       <h2>Track what you're saving</h2>
-      <p class="note">Add a savings account with its APY, and the interest is added on the 1st of every month.
+      <p class="note">Add a savings account with its yearly interest rate, and the interest is added on the 1st of every month.
         Add an investment (401k, IRA, brokerage) and update its value whenever you check it.</p>
     </div>
   <% } else { %>
@@ -25,7 +26,7 @@
               <span class="row-text">
                 <strong><%= a.name %></strong>
                 <% if (a.kind === 'savings') { %>
-                  <small><%= a.aprBp > 0 ? formatRate(a.aprBp) + ' APY' : 'Savings · no APY set' %></small>
+                  <small><%= a.aprBp > 0 ? formatRate(a.aprBp) + ' interest a year' : 'Savings · no interest rate set' %></small>
                 <% } else if (a.changedCents !== 0) { %>
                   <small class="<%= a.changedCents > 0 ? 'inc' : 'neg' %>"><%= a.changedCents > 0 ? 'Up ' + money(a.changedCents) : 'Down ' + money(-a.changedCents) %> since added</small>
                 <% } else { %>
@@ -81,7 +82,7 @@
     <% } %>
   <% } %>
 
-  <a class="btn btn-secondary add-goal" href="/savings/accounts/new" hx-get="/savings/accounts/new" hx-target="#sheet-body">Add an account</a>
+  <a class="btn btn-secondary add-goal" href="/savings/accounts/new" hx-get="/savings/accounts/new" hx-target="#sheet-body">Add a savings account</a>
 
   <%# Shared goals: totals and member names only, never another person's account or balance. %>
   <h2 class="day">Shared goals</h2>
@@ -91,11 +92,11 @@
         <li>
           <a class="bitem goal" href="/savings/shared/<%= s.id %>" hx-get="/savings/shared/<%= s.id %>" hx-target="#sheet-body">
             <div class="btop"><strong><%= s.name %></strong><% if (s.pct >= 1) { %><span class="t-ok">Reached</span><% } else if (s.mine) { %><span class="t-none">You're in</span><% } %></div>
-            <% if (s.totalHidden) { %>
-              <div class="bstat"><span>Goal <%= money(s.targetCents) %> · total shows with two people</span><b>1 person</b></div>
+            <% if (s.totalShown === 'hidden') { %>
+              <div class="bstat"><span>Goal <%= moneyIn(s.targetCents, s.currency) %> · total shows with three people</span><b><%= s.members.length === 1 ? '1 person' : s.members.length + ' people' %></b></div>
             <% } else { %>
               <progress class="prog" max="100" value="<%= pct %>"><%= pct %>%</progress>
-              <div class="bstat"><span><%= money(Math.max(0, s.totalCents)) %> of <%= money(s.targetCents) %></span><b><%= s.members.length === 1 ? '1 person' : s.members.length + ' people' %></b></div>
+              <div class="bstat"><span><%= moneyIn(Math.max(0, s.totalCents), s.currency) %> of <%= moneyIn(s.targetCents, s.currency) %></span><b><%= s.members.length === 1 ? '1 person' : s.members.length + ' people' %></b></div>
             <% } %>
           </a>
         </li>
@@ -105,4 +106,51 @@
     <p class="note">Save toward something together. Each person counts one of their own accounts; everyone sees only the total.</p>
   <% } %>
   <a class="btn btn-secondary add-goal" href="/savings/shared/new" hx-get="/savings/shared/new" hx-target="#sheet-body">Start a shared goal</a>
+
+  <%# Cards & loans: what's owed, when it's paid off at the planned payment, how much is paid off since it was added. %>
+  <h2 class="sec-h" id="debts">Cards &amp; loans</h2>
+  <% if (debts.length) { %>
+    <div class="cards">
+      <div class="card wide"><small>You owe</small><strong><%= money(owedCents) %></strong></div>
+    </div>
+    <ul class="blist">
+      <% debts.forEach(function (d) { %>
+        <li>
+          <a class="bitem debt <%= d.colorClass %>" href="/savings/debts/<%= d.id %>" hx-get="/savings/debts/<%= d.id %>" hx-target="#sheet-body">
+            <div class="btop"><span class="dot" aria-hidden="true"></span><strong><%= d.name %></strong><b class="amt"><%= money(d.owedCents) %></b></div>
+            <p class="hint"><%= d.kind === 'card' ? 'Card' : 'Loan' %> · <%= d.rateText %><% if (d.minCents) { %> · minimum <%= money(d.minCents) %><% } %><% if (d.dueText) { %> · <%= d.dueText.toLowerCase() %><% } %></p>
+            <% if (d.paidPct !== null) { %>
+              <progress class="prog" max="100" value="<%= d.paidPct %>"><%= d.paidPct %>%</progress>
+              <div class="bstat"><span><%= d.paidPct %>% paid off since you added it</span></div>
+            <% } %>
+            <p class="hint"><%= d.payoffText %></p>
+            <% if (d.goal) {
+                 const st = d.goal.progress.status; %>
+              <p class="hint">Goal: <%= d.goal.byMonth ? 'paid off by ' + shortMonth(d.goal.byMonth) : 'pay it off' %><% if (st === 'on_track') { %> · <span class="t-ok">On track</span><% } else if (st === 'behind') { %> · <span class="t-warn">Behind</span><% } else if (st === 'done') { %> · <span class="t-ok">Done</span><% } %></p>
+            <% } %>
+          </a>
+        </li>
+      <% }); %>
+    </ul>
+  <% } else { %>
+    <p class="note">Add a credit card or a loan (car, student) to see what you owe, when it's paid off, and when each payment is due.</p>
+  <% } %>
+  <% if (hiddenDebts.length) { %>
+    <h3 class="day">Hidden cards &amp; loans</h3>
+    <ul class="rows">
+      <% hiddenDebts.forEach(function (d) { %>
+        <li>
+          <a class="row" href="/savings/debts/<%= d.id %>" hx-get="/savings/debts/<%= d.id %>" hx-target="#sheet-body">
+            <span class="av <%= d.colorClass %> dim" aria-hidden="true"><%= Array.from(d.name)[0].toUpperCase() %></span>
+            <span class="row-text"><strong class="muted"><%= d.name %></strong></span>
+            <span class="amt muted"><%= money(d.owedCents) %></span>
+          </a>
+        </li>
+      <% }); %>
+    </ul>
+  <% } %>
+  <div class="acts two">
+    <a class="btn btn-secondary" href="/savings/debts/new?kind=card" hx-get="/savings/debts/new?kind=card" hx-target="#sheet-body">Add a card</a>
+    <a class="btn btn-secondary" href="/savings/debts/new?kind=loan" hx-get="/savings/debts/new?kind=loan" hx-target="#sheet-body">Add a loan</a>
+  </div>
 </div>

@@ -3,17 +3,35 @@ export const MAX_CENTS = 10_000_000;
 /** The most an account can hold or a balance can be set to: $1,000,000,000.00. */
 export const MAX_BALANCE_CENTS = 100_000_000_000;
 
+/**
+ * The one amount rule (public/lib.js has the same rule for the split helper; a test keeps them
+ * in step). A currency sign may come first or last. The last `.` or `,` followed by one or two
+ * digits is the decimal mark. Anything before it is plain digits or groups of exactly three
+ * digits, all split by the same mark (`,` `.` or a space) that isn't the decimal one:
+ * "1.234,56", "1,234.56", "1 234,56", "1234,5", ",50". "1.234" alone is refused: it's a
+ * thousand to someone using euros and a typo (three decimals) to someone using dollars.
+ * "1,234" is a thousand, since nobody writes cents with three digits after a comma.
+ */
 function parseCents(input: string, opts: { allowZero: boolean; max: number }): number | null {
-  let s = input
-    .normalize('NFKC')
+  const s = input
+    .normalize('NFKC') // no-break and narrow spaces → plain spaces
     .trim()
     .replace(/^[$€]\s*/, '')
-    .replace(/\s/g, '');
-  if (/^[.,]\d{1,2}$/.test(s)) s = `0.${s.slice(1)}`; // ".50" typed on a phone keypad
-  if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s)) s = s.replace(/,/g, '');
-  else if (/^\d+,\d{1,2}$/.test(s)) s = s.replace(',', '.');
-  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
-  const [whole = '0', frac = ''] = s.split('.');
+    .replace(/\s*[$€]$/, '')
+    .replace(/\s+/g, ' ');
+  if (s === '') return null;
+  const dec = /^(.*?)([.,])(\d{1,2})$/.exec(s);
+  let whole = dec ? (dec[1] ?? '') : s;
+  const frac = dec ? (dec[3] ?? '') : '';
+  if (dec && whole === '') whole = '0'; // ".50" typed on a phone keypad
+  if (!/^\d+$/.test(whole)) {
+    const g = /^\d{1,3}([., ])\d{3}(?:\1\d{3})*$/.exec(whole);
+    if (!g) return null;
+    const sep = g[1];
+    if (dec && sep === dec[2]) return null; // "1.234.56"
+    if (!dec && sep === '.' && whole.split('.').length === 2) return null; // "1.234": ambiguous
+    whole = whole.replace(/[., ]/g, '');
+  }
   const cents = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
   if (!Number.isSafeInteger(cents) || cents < (opts.allowZero ? 0 : 1) || cents > opts.max) return null;
   return cents;
@@ -21,7 +39,8 @@ function parseCents(input: string, opts: { allowZero: boolean; max: number }): n
 
 /**
  * Parse what a person types into integer cents. Accepts "12.50", "12,5", "1 234,56",
- * "1,234.56", "$12". Returns null for anything else (negative, zero, text, 3 decimals, too big).
+ * "1,234.56", "1.234,56", "$12", "12,50 €". Returns null for anything else (negative, zero, text,
+ * 3 decimals, a lone "1.234", too big).
  */
 export const parseAmount = (input: string): number | null => parseCents(input, { allowZero: false, max: MAX_CENTS });
 

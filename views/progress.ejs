@@ -10,9 +10,9 @@
       <span class="muted"><%= streak.todayDone ? 'Today is logged.' : (streak.current > 0 ? 'Log today to keep it going.' : 'Log something today to start one.') %></span>
     </div>
     <div class="card"><small>Longest</small><strong><%= streak.longest %> <%= streak.longest === 1 ? 'day' : 'days' %></strong></div>
-    <div class="card"><small>Freezes left</small><strong><%= streak.freezesLeft %> of 2</strong></div>
+    <div class="card"><small>Missed days covered</small><strong><%= streak.freezesLeft %> of 2 left</strong></div>
   </div>
-  <p class="note">A missed day is bridged automatically, up to twice a month. Two missed days in a row end the streak. Repeating entries don't count; filling in a missed day does.</p>
+  <p class="note">Miss a day and your streak keeps going: up to 2 missed days a month are covered automatically. Two missed days in a row end it. Repeating entries and bank imports don't count; filling in a missed day does.</p>
 
   <% if (!streak.todayDone) { %>
     <form method="post" action="/checkin">

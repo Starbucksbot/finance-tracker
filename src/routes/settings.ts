@@ -1,7 +1,8 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import type { Config } from '../config.js';
-import type { AuthRepo, NotifySettings, Repo } from '../db/repo.js';
+import { prefsFor, type Config } from '../config.js';
+import { signedInUser } from '../auth.js';
+import type { AuthRepo, HouseholdRepo, NotifySettings, Repo } from '../db/repo.js';
 import { CURRENCIES, CURRENCY_NAMES, type Currency } from '../money.js';
 import { isTimeZone, TIME_ZONES, timeZoneLabel } from '../months.js';
 
@@ -11,6 +12,8 @@ interface Deps {
   repo: Repo;
   config: Config;
   log: (msg: string) => void;
+  /** Shared goals: a currency change that would mix currencies in one is refused. */
+  household: HouseholdRepo;
 }
 
 /** Shown first in the picker: the zones people in the US, Canada and Europe actually use. */
@@ -63,7 +66,7 @@ const DEFAULT_REMIND_HOUR = 20;
  * POST /settings/notifications: which push notifications they want (the devices themselves are
  * turned on from the page's script, see routes/push.ts).
  */
-export function settingsRouter({ authRepo, repo, config, log }: Deps): Router {
+export function settingsRouter({ authRepo, repo, config, log, household }: Deps): Router {
   const router = Router();
 
   const render = (
@@ -105,8 +108,8 @@ export function settingsRouter({ authRepo, repo, config, log }: Deps): Router {
   };
 
   const current = (res: Response): { id: number; username: string; currency: string; timeZone: string } => {
-    const u = res.locals['user'] as { id: number; username: string; currency: string | null; timeZone: string | null };
-    return { id: u.id, username: u.username, currency: u.currency ?? config.CURRENCY, timeZone: u.timeZone ?? config.TZ };
+    const u = signedInUser(res);
+    return { id: u.id, username: u.username, ...prefsFor(u, config) };
   };
 
   router.get('/settings', (req, res) => {
@@ -141,6 +144,14 @@ export function settingsRouter({ authRepo, repo, config, log }: Deps): Router {
         timeZone: user.timeZone,
       };
       render(req, res, 400, values, { error: "That didn't look right. Pick a currency and a time zone from the lists." });
+      return;
+    }
+    // Shared goals add balances up as they are: no one may sit in a goal with another currency.
+    const clash = parsed.data.currency === user.currency ? [] : household.currencyClash(user.id, parsed.data.currency);
+    if (clash.length > 0) {
+      render(req, res, 400, { currency: user.currency, timeZone: parsed.data.timeZone }, {
+        error: `You share ${clash.length === 1 ? `the goal “${clash[0]}”` : `${clash.length} goals`} with someone using ${user.currency}. Amounts are never converted, so leave ${clash.length === 1 ? 'it' : 'them'} first (Savings → Shared goals), then change the currency.`,
+      });
       return;
     }
     authRepo.setPreferences(user.id, parsed.data);

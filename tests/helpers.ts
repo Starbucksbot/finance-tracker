@@ -46,15 +46,23 @@ export function csrfFrom(html: string): string {
   return m[1] as string;
 }
 
-export const cookieOf = (res: request.Response): string | undefined =>
-  (res.headers['set-cookie'] as unknown as string[] | undefined)?.find((c) => c.startsWith('fin.sid='));
+const setCookie = (res: request.Response, re: RegExp): string | undefined =>
+  (res.headers['set-cookie'] as unknown as string[] | undefined)?.find((c) => re.test(c));
 
-/** GET /login → token + cookie, optionally from a given client IP. */
+/** The session cookie (`finance-tracker.sid`, `__Host-` prefixed in production). */
+export const cookieOf = (res: request.Response): string | undefined =>
+  setCookie(res, /^(__Host-)?finance-tracker\.sid=/);
+
+/** The login page's signed CSRF cookie. */
+export const loginCookieOf = (res: request.Response): string | undefined =>
+  setCookie(res, /^(__Host-)?finance-tracker\.login=/);
+
+/** GET /login → token + its cookie (no session is made), optionally from a given client IP. */
 export async function loginPage(app: express.Express, ip?: string) {
   const req = request(app).get('/login');
   if (ip) req.set('X-Forwarded-For', ip);
   const res = await req;
-  return { res, token: csrfFrom(res.text), cookie: (cookieOf(res) ?? '').split(';')[0] as string };
+  return { res, token: csrfFrom(res.text), cookie: (loginCookieOf(res) ?? '').split(';')[0] as string };
 }
 
 export async function attempt(app: express.Express, password: string, ip?: string, username = USERNAME) {

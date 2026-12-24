@@ -1,0 +1,25 @@
+<div class="sheet-head">
+  <h2><%= title %></h2>
+  <a class="icon-btn" href="/savings/debts/<%= d.id %>" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<form method="post" action="<%= action %>" hx-post="<%= action %>" hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <% if (errors.form) { %><p class="msg msg-error" role="alert"><%= errors.form %></p><% } %>
+
+  <div class="amount<%= errors.amount ? ' has-error' : '' %>">
+    <span class="cur" aria-hidden="true"><%= symbol %></span>
+    <input name="amount" inputmode="decimal" autocomplete="off" placeholder="0.00" aria-label="Interest charged" value="<%= values.amount %>" required autofocus>
+  </div>
+  <% if (errors.amount) { %><p class="msg msg-error" role="alert"><%= errors.amount %></p><% } %>
+  <p class="hint center">The "interest charged" line on your statement. It adds to what you owe; it isn't counted as spending. Once per month.</p>
+
+  <label class="lab" for="int-date">Statement date</label>
+  <input id="int-date" class="field<%= errors.date ? ' has-error' : '' %>" type="date" name="date" value="<%= values.date %>" required>
+  <% if (errors.date) { %><p class="msg msg-error" role="alert"><%= errors.date %></p><% } %>
+
+  <label class="lab" for="int-note">Note (optional)</label>
+  <input id="int-note" class="field" name="note" maxlength="200" autocomplete="off" value="<%= values.note %>">
+  <% if (errors.note) { %><p class="msg msg-error" role="alert"><%= errors.note %></p><% } %>
+
+  <button type="submit" class="btn btn-primary">Save interest</button>
+</form>

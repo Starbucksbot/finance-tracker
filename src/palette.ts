@@ -6,3 +6,9 @@ export const PALETTE = [
 ] as const;
 
 export const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+/** The `pc-<n>` class (colours from /categories.css) for a palette colour; '' for any other. */
+export function paletteClass(hex: string): string {
+  const i = PALETTE.findIndex((p) => p.toLowerCase() === hex.toLowerCase());
+  return i < 0 ? '' : `pc-${i}`;
+}

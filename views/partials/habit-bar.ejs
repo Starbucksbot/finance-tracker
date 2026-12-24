@@ -1,5 +1,6 @@
-<%# Home: the streak chip (→ /progress), "Nothing spent today" while today has nothing yet, and
-    last month's recap on days 1–7 until it's opened, the year in review Dec 26 – Jan 31 until it's opened. %>
+<%# Home's "Heads up": last month's recap on days 1–7 until it's opened, the year in review
+    Dec 26 – Jan 31 until it's opened, then one strip: the streak (→ /progress), this week's
+    challenge, and "Nothing spent today" while today has nothing yet. %>
 <% if (recapMonth) { %>
   <a class="recap-banner" href="/recap?month=<%= recapMonth %>">
     <span>Your <%= recapTitle %> recap is ready</span>
@@ -12,16 +13,30 @@
     <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
   </a>
 <% } %>
-<div class="habit-bar">
-  <a class="streak-chip<%= streak.current > 0 ? ' on' : '' %>" href="/progress">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.6 1.2 2.5 2 2.5 0-3 0-5.5 1-8z"/></svg>
-    <span><%= streak.current > 0 ? streak.current + '-day streak' : 'Start a streak' %></span>
-  </a>
-  <% if (!streak.todayDone) { %>
-    <form method="post" action="/checkin" class="checkin-form">
-      <input type="hidden" name="_csrf" value="<%= csrf %>">
-      <input type="hidden" name="back" value="<%= locals.here || '/' %>">
-      <button type="submit" class="pill-btn">Nothing spent today</button>
-    </form>
-  <% } %>
-</div>
+<section class="heads" aria-label="Heads up">
+  <ul class="heads-row">
+    <li>
+      <a class="head streak-chip<%= streak.current > 0 ? ' on' : '' %>" href="/progress" aria-label="<%= streak.current > 0 ? streak.current + '-day streak' : 'Start a streak' %>">
+        <b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.6 1.2 2.5 2 2.5 0-3 0-5.5 1-8z"/></svg><%= streak.current > 0 ? (streak.current === 1 ? '1 day' : streak.current + ' days') : 'Start' %></b>
+        <small><%= streak.current > 0 ? 'in a row' : 'a streak' %></small>
+      </a>
+    </li>
+    <% if (locals.challenges && challenges.length) { const c = challenges[0]; %>
+      <li>
+        <a class="head chal-head" href="/progress" aria-label="This week's <%= challenges.length === 1 ? 'challenge' : 'challenges' %>: <%= challenges.map(function (x) { return x.title + ', ' + (x.state === 'missed' ? 'Missed' : x.label); }).join('; ') %>">
+          <b class="chal-st st-<%= c.state %>"><%= c.state === 'missed' ? 'Missed' : c.label %></b>
+          <small><%= c.title %><%= challenges.length > 1 ? ' +' + (challenges.length - 1) : '' %></small>
+        </a>
+      </li>
+    <% } %>
+    <% if (!streak.todayDone) { %>
+      <li>
+        <form method="post" action="/checkin" class="checkin-form">
+          <input type="hidden" name="_csrf" value="<%= csrf %>">
+          <input type="hidden" name="back" value="<%= locals.here || '/' %>">
+          <button type="submit" class="head head-btn" aria-label="Nothing spent today"><b>Nothing spent</b><small>today</small></button>
+        </form>
+      </li>
+    <% } %>
+  </ul>
+</section>

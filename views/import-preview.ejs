@@ -44,7 +44,7 @@
       <p class="hint"><a class="text-link" href="/import/<%= batch.id %>/columns">Wrong columns? Pick them yourself</a></p>
     </section>
 
-    <p class="note">Unticked lines are left out: <strong>already imported</strong> (this exact line came in before), <strong>looks like an entry you have</strong> (same type and amount within <%= duplicateDays %> days), <strong>still pending at the bank</strong>, or <strong>looks like a transfer</strong> between your own accounts. Tick one to import it anyway. A category you change is remembered for that shop next time.</p>
+    <p class="note">Unticked lines are left out: <strong>already imported</strong> (this exact line came in before), <strong>looks like an entry you have</strong> (same type and amount within <%= duplicateDays %> days), <strong>still pending at the bank</strong>, or <strong>looks like a transfer</strong> between your own accounts. Tick one to import it anyway. A category you change is remembered for that shop next time. Money back on a purchase? Pick “Refund:” and its spending category: it lowers that category's spending instead of counting as income.</p>
 
     <% if (!groups.length) { %>
       <div class="empty"><h2>Nothing to import</h2><p class="note">No line of this file could be read. Try picking the columns yourself.</p></div>
@@ -65,9 +65,23 @@
               <span class="amt<%= r.kind === 'income' && !signOpen ? ' inc' : '' %>"><%= r.kind === 'income' && !signOpen ? '+' : '' %><%= money(r.amountCents) %></span>
               <select class="field imp-cat<%= r.include && r.categoryId === null ? ' has-error' : '' %>" name="c<%= r.rowNo %>" aria-label="Category for <%= what %>">
                 <option value="">Pick a category</option>
-                <% choices(r.kind, r.categoryId).forEach(function (c) { %>
-                  <option value="<%= c.id %>"<%= c.id === r.categoryId ? ' selected' : '' %>><%= c.name %><%= c.archived ? ' (hidden)' : '' %></option>
-                <% }); %>
+                <% if (r.kind === 'income') { %>
+                  <%# Money back on a purchase: pick its spending category and it's imported as a refund. %>
+                  <optgroup label="Income">
+                    <% choices('income', r.categoryId).forEach(function (c) { %>
+                      <option value="<%= c.id %>"<%= c.id === r.categoryId ? ' selected' : '' %>><%= c.name %><%= c.archived ? ' (hidden)' : '' %></option>
+                    <% }); %>
+                  </optgroup>
+                  <optgroup label="Refund (lowers spending)">
+                    <% choices('expense', r.categoryId).forEach(function (c) { %>
+                      <option value="<%= c.id %>"<%= c.id === r.categoryId ? ' selected' : '' %>>Refund: <%= c.name %><%= c.archived ? ' (hidden)' : '' %></option>
+                    <% }); %>
+                  </optgroup>
+                <% } else { %>
+                  <% choices(r.kind, r.categoryId).forEach(function (c) { %>
+                    <option value="<%= c.id %>"<%= c.id === r.categoryId ? ' selected' : '' %>><%= c.name %><%= c.archived ? ' (hidden)' : '' %></option>
+                  <% }); %>
+                <% } %>
               </select>
             </li>
           <% }); %>

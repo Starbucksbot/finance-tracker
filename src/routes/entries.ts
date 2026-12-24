@@ -1,11 +1,12 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { MAX_SPLIT_PARTS, MIN_SPLIT_PARTS, type Category, type Entry } from '../db/repo.js';
+import { MAX_SPLIT_PARTS, MIN_SPLIT_PARTS, isCash, type Category, type Entry, type MoneyAccount } from '../db/repo.js';
 import { parseAmount, centsToInput } from '../money.js';
 import { REPEAT_OPTIONS, advance, scheduleFrom } from '../recurring.js';
 import { dayLabel, isDate, monthLabel, nextMonth, prevMonth, shiftDay, shortDate, type Month } from '../months.js';
 import { createUndoSigner } from '../undo.js';
 import { isHtmx, notFound, renderError, renderSheet, safeBack, sheetFail, type RouteCtx } from './ctx.js';
+import { body, moneyField, str, strs } from './form.js';
 
 /** Category chips and favorites look this far back. */
 const USAGE_DAYS = 90;
@@ -14,31 +15,27 @@ const USAGE_DAYS = 90;
 const CHANGED = 'entriesChanged';
 
 const MSG = {
-  type: 'Choose Expense or Income.',
+  type: 'Choose Expense, Refund or Income.',
   amount: 'Enter an amount like 12.50 (up to 100,000).',
   date: 'Pick a real date.',
   categoryId: 'Pick a category.',
   note: 'Keep the note under 200 characters.',
   repeat: 'Pick how often it repeats.',
   split: 'Split it into 2 to 6 parts, each with a category and an amount.',
+  accountId: 'Pick one of your cards, or Cash or debit.',
 } as const;
 type Field = keyof typeof MSG;
 
 const entrySchema = z.object({
-  type: z.enum(['expense', 'income']),
-  amount: z.string().transform((s, ctx) => {
-    const cents = parseAmount(s);
-    if (cents === null) {
-      ctx.addIssue({ code: 'custom', message: 'bad amount' });
-      return z.NEVER;
-    }
-    return cents;
-  }),
+  type: z.enum(['expense', 'refund', 'income']),
+  amount: moneyField(parseAmount, 'bad amount'),
   date: z.string().refine(isDate),
   categoryId: z.coerce.number().int().positive(),
   note: z.string().trim().max(200).default(''),
   // New entries only; '' (not sent, e.g. the edit form) means never.
   repeat: z.enum(['', 'never', 'monthly', 'weekly', 'biweekly']),
+  // "Paid with": one of the person's cards ('' = cash or debit, not tied to a card)
+  accountId: z.string().regex(/^(|\d{1,15})$/),
 });
 
 /** A split: the same fields without the one category (each part has its own). */
@@ -51,6 +48,8 @@ export interface FormValues {
   categoryId: string;
   note: string;
   repeat: string;
+  /** "Paid with": a card's id, or '' (cash or debit). */
+  accountId: string;
   /** '1' = the split rows are open (new entries only). */
   split: string;
   /** Split rows, by position: a category id and an amount each ('' when blank). */
@@ -58,9 +57,6 @@ export interface FormValues {
   partAmount: string[];
 }
 
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-/** A repeated form field (urlencoded: one value is a string, several an array), capped. */
-const strs = (v: unknown): string[] => (Array.isArray(v) ? v.slice(0, 20).map(str) : typeof v === 'string' ? [v] : []);
 
 function readValues(body: Record<string, unknown>): FormValues {
   return {
@@ -70,6 +66,7 @@ function readValues(body: Record<string, unknown>): FormValues {
     categoryId: str(body['categoryId']),
     note: str(body['note']),
     repeat: str(body['repeat']),
+    accountId: str(body['accountId']),
     split: body['split'] === '1' ? '1' : '',
     partCat: strs(body['partCat']),
     partAmount: strs(body['partAmount']),
@@ -206,15 +203,49 @@ export function entriesRouter(ctx: RouteCtx): Router {
         label: `${f.note || f.categoryName} · ${ctx.money(f.amountCents)}`,
       })),
       notes: repo.noteMemory(),
+      cards: pickerCards(values.accountId),
     };
   };
 
-  const blank = (type: string, date: string, split = ''): FormValues =>
-    ({ type, amount: '', date, categoryId: '', note: '', repeat: 'never', split, partCat: [], partAmount: [] });
+  /**
+   * "Paid with": the person's open cards, plus the account the entry already uses if it isn't
+   * one of them (a hidden card, an account from before), so editing keeps it.
+   */
+  const pickerCards = (current: string): MoneyAccount[] => {
+    const cards = repo.listAccounts(today()).filter((a) => a.kind === 'card');
+    const keep = /^\d{1,15}$/.test(current) ? Number(current) : null;
+    if (keep !== null && !cards.some((c) => c.id === keep)) {
+      const a = repo.getAccount(keep, today());
+      if (a) cards.push(a);
+    }
+    return cards;
+  };
+
+  /**
+   * The account a submitted entry goes on: null (cash or debit) or one of the person's open
+   * cards, or the account the entry already had. Income never goes on a card: the picker is
+   * hidden for it, so whatever it held is ignored (an older entry keeps a cash account it had).
+   * undefined = not allowed.
+   */
+  const accountFor = (type: string, picked: string, existing?: Entry): number | null | undefined => {
+    const had = existing?.accountId ?? null;
+    if (type === 'income') {
+      const a = had === null ? undefined : repo.getAccount(had, today());
+      return a && isCash(a.kind) ? had : null;
+    }
+    if (picked === '') return null;
+    const id = Number(picked);
+    if (id === had) return id;
+    const a = repo.getAccount(id, today());
+    return a && a.kind === 'card' && !a.archived ? id : undefined;
+  };
+
+  const blank = (type: string, date: string, split = '', accountId = ''): FormValues =>
+    ({ type, amount: '', date, categoryId: '', note: '', repeat: 'never', accountId, split, partCat: [], partAmount: [] });
 
   /** The no-JavaScript "Split" / "Don't split" links: the add form with the split rows open or not. */
   function newHref(values: FormValues, back: string | null, split: boolean): string {
-    const q = new URLSearchParams({ type: values.type === 'income' ? 'income' : 'expense' });
+    const q = new URLSearchParams({ type: values.type === 'income' || values.type === 'refund' ? values.type : 'expense' });
     if (split) q.set('split', '1');
     if (isDate(values.date)) q.set('date', values.date);
     if (back) q.set('back', back);
@@ -251,9 +282,10 @@ export function entriesRouter(ctx: RouteCtx): Router {
   };
 
   const backFrom = (v: unknown): string | null => safeBack(v);
-  const body = (req: Request): Record<string, unknown> => (req.body ?? {}) as Record<string, unknown>;
-  const savedText = (amountCents: number, categoryId: number): string =>
-    `Saved · ${ctx.money(amountCents)} ${repo.getCategory(categoryId)?.name ?? ''}`.trim();
+  const savedText = (amountCents: number, categoryId: number, kind?: string): string =>
+    `Saved · ${kind === 'refund' ? 'refund ' : ''}${ctx.money(amountCents)} ${repo.getCategory(categoryId)?.name ?? ''}`.trim();
+  /** The type a form link carries ('expense' unless it's income or a refund). */
+  const typeOf = (v: unknown): 'expense' | 'income' | 'refund' => (v === 'income' || v === 'refund' ? v : 'expense');
 
   router.get('/entries', (req, res) => {
     renderPage(res, monthFrom(req.query['month']));
@@ -269,7 +301,7 @@ export function entriesRouter(ctx: RouteCtx): Router {
   /** The quick-add form: the sheet over any page (htmx), or a page of its own. */
   router.get('/add', (req, res) => {
     const t = today();
-    const type = req.query['type'] === 'income' ? 'income' : 'expense';
+    const type = typeOf(req.query['type']);
     const qd = req.query['date'];
     const date = typeof qd === 'string' && isDate(qd) ? qd : t;
     // ?saved=<id>: "Save & add another" without JavaScript — show what was just saved (own entries only)
@@ -289,12 +321,15 @@ export function entriesRouter(ctx: RouteCtx): Router {
     }
   };
   const wrongKind = (kind: string): string => `That category is for ${kind === 'income' ? 'income' : 'expenses'}.`;
+  /** A refund goes back to a spending category; anything else needs a category of its own kind. */
+  const kindFits = (catKind: string, type: string): boolean => (type === 'refund' ? catKind === 'expense' : catKind === type);
 
   /** Validate a submitted entry; on failure render the form again with messages (400). */
   const parse = (req: Request, res: Response, month: Month, entryId?: number) => {
     const values = readValues(body(req));
     const errors: Partial<Record<Field, string>> = {};
     const parsed = entrySchema.safeParse(values);
+    let accountId: number | null | undefined;
     if (!parsed.success) {
       collect(parsed.error.issues, errors);
     } else {
@@ -302,14 +337,24 @@ export function entriesRouter(ctx: RouteCtx): Router {
       const existing = entryId ? repo.getEntry(entryId) : undefined;
       const usable = cat && (!cat.archived || existing?.categoryId === cat.id);
       if (!cat || !usable) errors.categoryId = MSG.categoryId;
-      else if (cat.kind !== parsed.data.type) errors.categoryId = wrongKind(cat.kind);
+      else if (!kindFits(cat.kind, parsed.data.type)) {
+        errors.categoryId = parsed.data.type === 'refund' ? 'A refund goes back to a spending category.' : wrongKind(cat.kind);
+      }
       // The parts of a split stay one kind: a part can change category, not become income.
       if (existing?.splitId && parsed.data.type !== existing.categoryKind) {
         errors.type = `This is part of a split of ${existing.categoryKind === 'income' ? 'income' : 'spending'}; it stays ${existing.categoryKind === 'income' ? 'Income' : 'Expense'}.`;
       }
+      if (parsed.data.type === 'refund' && parsed.data.repeat !== '' && parsed.data.repeat !== 'never') {
+        errors.repeat = "A refund can't repeat.";
+      }
+      accountId = accountFor(parsed.data.type, parsed.data.accountId, existing);
+      if (accountId === undefined) errors.accountId = MSG.accountId;
+      else if (accountId !== null && parsed.data.repeat !== '' && parsed.data.repeat !== 'never') {
+        errors.repeat = "Repeating entries can't be on a card yet. Pick Cash or debit, or don't repeat it.";
+      }
     }
-    if (parsed.success && Object.keys(errors).length === 0) {
-      return { ok: true as const, data: parsed.data };
+    if (parsed.success && accountId !== undefined && Object.keys(errors).length === 0) {
+      return { ok: true as const, data: { ...parsed.data, accountId } };
     }
     sheetFail(req, res, 'entry-form', formLocals(month, values, errors, { entryId, back: backFrom(body(req)['back']) }));
     return { ok: false as const };
@@ -327,6 +372,9 @@ export function entriesRouter(ctx: RouteCtx): Router {
     if (!parsed.success) collect(parsed.error.issues, errors);
     // (shown with the split rows: Repeat is hidden while splitting)
     else if (parsed.data.repeat !== '' && parsed.data.repeat !== 'never') errors.split = "A split can't repeat. Add it without splitting to make it repeat.";
+    else if (parsed.data.type === 'refund') errors.split = "A refund can't be split. Add one refund per category.";
+    const accountId = parsed.success ? accountFor(parsed.data.type, parsed.data.accountId) : null;
+    if (accountId === undefined) errors.accountId = MSG.accountId;
     const n = Math.max(values.partCat.length, values.partAmount.length);
     const rows: Array<{ cat: string; amount: string }> = [];
     for (let i = 0; i < n; i++) {
@@ -357,8 +405,8 @@ export function entriesRouter(ctx: RouteCtx): Router {
         }
       }
     }
-    if (parsed.success && Object.keys(errors).length === 0) {
-      return { ok: true as const, data: { ...parsed.data, parts } };
+    if (parsed.success && accountId !== undefined && Object.keys(errors).length === 0) {
+      return { ok: true as const, data: { ...parsed.data, parts, accountId } };
     }
     sheetFail(req, res, 'entry-form', formLocals(month, { ...values, split: '1' }, errors, { back: backFrom(body(req)['back']) }));
     return { ok: false as const };
@@ -387,7 +435,7 @@ export function entriesRouter(ctx: RouteCtx): Router {
       const sp = parseSplit(req, res, month);
       if (!sp.ok) return;
       const d = sp.data;
-      const { ids } = repo.createSplit({ date: d.date, note: d.note, parts: d.parts });
+      const { ids } = repo.createSplit({ date: d.date, note: d.note, parts: d.parts, accountId: d.accountId });
       const saved = `Saved · ${ctx.money(d.amount)} split ${d.parts.length} ways`;
       if (body(req)['another'] === '1') {
         another(req, res, d, ids[0] as number, saved, back);
@@ -399,17 +447,18 @@ export function entriesRouter(ctx: RouteCtx): Router {
     const r = parse(req, res, month);
     if (!r.ok) return;
     const d = r.data;
-    const newId = repo.createEntry({ date: d.date, amountCents: d.amount, categoryId: d.categoryId, note: d.note });
-    if (d.repeat !== '' && d.repeat !== 'never') {
+    const newId = repo.createEntry({ date: d.date, amountCents: d.amount, categoryId: d.categoryId, note: d.note, kind: d.type, accountId: d.accountId });
+    if (d.type !== 'refund' && d.repeat !== '' && d.repeat !== 'never') {
       // The entry is the first occurrence; the rule starts at the next one.
       const schedule = scheduleFrom(d.repeat, d.date);
       const r = repo.createRecurring({
-        kind: d.type, amountCents: d.amount, categoryId: d.categoryId, note: d.note, ...schedule, nextDate: advance(schedule, d.date),
+        kind: d.type as 'expense' | 'income', amountCents: d.amount, categoryId: d.categoryId, note: d.note, ...schedule, nextDate: advance(schedule, d.date),
+        firstEntryId: newId, // remembered on the rule, so the daily amount sets this month's bill aside too
       });
       if (!r.ok) throw new Error(`repeating rule not saved: ${r.error}`); // validated above; can't happen
       repo.postRecurring(ctx.today()); // a back-dated start: the dates already due show up right away
     }
-    const saved = savedText(d.amount, d.categoryId);
+    const saved = savedText(d.amount, d.categoryId, d.type);
     if (body(req)['another'] === '1') {
       another(req, res, d, newId, saved, back);
       return;
@@ -431,7 +480,7 @@ export function entriesRouter(ctx: RouteCtx): Router {
       }
       return;
     }
-    finish(req, res, { message: `Restored · ${ctx.money(e.amountCents)} ${repo.getCategory(e.categoryId)?.name ?? ''}`.trim() },
+    finish(req, res, { message: `Restored · ${ctx.money(e.amountCents)} ${e.categoryId === null ? '' : repo.getCategory(e.categoryId)?.name ?? ''}`.trim() },
       e.date.slice(0, 7), back);
   });
 
@@ -453,6 +502,7 @@ export function entriesRouter(ctx: RouteCtx): Router {
       categoryId: String(e.categoryId),
       note: e.note,
       repeat: '',
+      accountId: e.accountId === null ? '' : String(e.accountId),
       split: '',
       partCat: [],
       partAmount: [],
@@ -465,12 +515,12 @@ export function entriesRouter(ctx: RouteCtx): Router {
     const month = monthFrom(body(req)['month']);
     const r = parse(req, res, month, e.id);
     if (!r.ok) return;
-    if (!repo.updateEntry(e.id, { date: r.data.date, amountCents: r.data.amount, categoryId: r.data.categoryId, note: r.data.note })) {
+    if (!repo.updateEntry(e.id, { date: r.data.date, amountCents: r.data.amount, categoryId: r.data.categoryId, note: r.data.note, kind: r.data.type, accountId: r.data.accountId })) {
       // e.g. income picked for spending that was on a card: nothing was saved, so don't say it was.
       renderError(res, 400, "Couldn't save", "That change doesn't fit this entry. Go back and pick another category.");
       return;
     }
-    finish(req, res, { message: savedText(r.data.amount, r.data.categoryId) },
+    finish(req, res, { message: savedText(r.data.amount, r.data.categoryId, r.data.type) },
       r.data.date.slice(0, 7), backFrom(body(req)['back']));
   });
 

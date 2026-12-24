@@ -31,13 +31,13 @@
 
   <% if (!account || account.kind === 'savings') { %>
     <div class="rate-field">
-      <label class="lab" for="acct-rate">APY (optional)</label>
+      <label class="lab" for="acct-rate">Yearly interest rate (optional)</label>
       <div class="money-field<%= errors.rate ? ' has-error' : '' %>">
         <input id="acct-rate" name="rate" inputmode="decimal" autocomplete="off" placeholder="4.00" value="<%= values.rate %>">
         <span aria-hidden="true">%</span>
       </div>
       <% if (errors.rate) { %><p class="msg msg-error" role="alert"><%= errors.rate %></p><% } %>
-      <p class="hint">Your bank shows it as APY. Interest is added on the 1st of each month<%= account ? '; a new rate counts from the next 1st' : '' %>.</p>
+      <p class="hint">Banks call it APY, AER or annual rate. Interest is added on the 1st of each month<%= account ? '; a new rate counts from the next 1st' : '' %>.</p>
     </div>
   <% } %>
   <% if (!account) { %>

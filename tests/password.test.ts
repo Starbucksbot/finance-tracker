@@ -94,7 +94,7 @@ describe('temporary password: choose your own at first sign-in', () => {
     expect(res.status).toBe(303);
     expect(res.headers['location']).toBe('/');
     const fresh = newCookie(res);
-    expect(fresh).toMatch(/^fin\.sid=/);
+    expect(fresh).toMatch(/^finance-tracker\.sid=/);
     expect(fresh).not.toBe(sam.cookie);
     expect((await request(h.app).get('/').set('Cookie', fresh)).status).toBe(200);
     expect((await sam.get('/')).status).toBe(302); // the old session id is gone

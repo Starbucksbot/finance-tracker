@@ -35,6 +35,10 @@ function acct(r: Repo, input: Parameters<Repo['createAccount']>[0], today = TODA
 }
 
 const bal = (r: Repo, id: number, today = TODAY): number => r.getAccount(id, today)!.balanceCents;
+/** [kind, amount] of every entry dated `date`, newest first. */
+const dayRows = (db: Database.Database, date: string): Array<[string, number]> =>
+  (db.prepare('SELECT kind, amount_cents AS c FROM entries WHERE date = ? ORDER BY id DESC').all(date) as Array<{ kind: string; c: number }>)
+    .map((r) => [r.kind, r.c]);
 
 /** Checking $2,846.12, Savings $8,450, Visa owing $1,240.55 at 24.99 %. */
 function household() {
@@ -113,7 +117,6 @@ describe('balances follow what you log', () => {
     expect(bal(h.me, h.chk)).toBe(284612);
     expect(h.me.monthTotals('2026-12').spentCents).toBe(4500);
     expect(h.me.spendingByCategory('2026-12')).toEqual([expect.objectContaining({ name: 'Eating out', cents: 4500 })]);
-    expect(h.me.todaySummary(TODAY).spentTodayCents).toBe(4500);
   });
 
   it("income can't go onto a card or a loan, and spending can't come from a loan", () => {
@@ -138,7 +141,7 @@ describe('balances follow what you log', () => {
     expect(bal(h.me, h.visa)).toBe(94055);
     // a payment is not spending
     expect(h.me.monthTotals('2026-12').spentCents).toBe(0);
-    expect(h.me.todaySummary(TODAY)).toMatchObject({ spentTodayCents: 0, paidTodayCents: 30000 });
+    expect(h.me.monthTotals('2026-12').incomeCents).toBe(0);
   });
 
   it('payments: only from cash, only to a debt, never more than owed', () => {
@@ -155,19 +158,6 @@ describe('balances follow what you log', () => {
     expect(pay(h.chk, h.visa, 1)).toEqual({ ok: false, error: 'more_than_owed' });
   });
 
-  it('moving money changes both accounts and is neither spending nor income', () => {
-    const h = household();
-    expect(h.me.recordTransfer({ fromId: h.sav, toId: h.chk, amountCents: 50000, date: TODAY }).ok).toBe(true);
-    expect(bal(h.me, h.sav)).toBe(795000);
-    expect(bal(h.me, h.chk)).toBe(334612);
-    expect(h.me.monthTotals('2026-12')).toEqual({ incomeCents: 0, spentCents: 0, netCents: 0 });
-    expect(h.me.recordTransfer({ fromId: h.chk, toId: h.chk, amountCents: 1, date: TODAY })).toEqual({ ok: false, error: 'same_account' });
-    expect(h.me.recordTransfer({ fromId: h.chk, toId: h.visa, amountCents: 1, date: TODAY })).toEqual({ ok: false, error: 'wrong_kind' });
-    // going below zero is allowed (overdraft); the bank says so, not us
-    expect(h.me.recordTransfer({ fromId: h.chk, toId: h.sav, amountCents: 1_000_000, date: TODAY }).ok).toBe(true);
-    expect(bal(h.me, h.chk)).toBe(334612 - 1_000_000);
-  });
-
   it('"fix a balance" records the difference, either way, and never counts as spending', () => {
     const h = household();
     const r = h.me.setBalance({ accountId: h.chk, balanceCents: 280000, date: TODAY }, TODAY);
@@ -180,17 +170,15 @@ describe('balances follow what you log', () => {
     expect(bal(h.me, h.visa)).toBe(150000);
     expect(h.me.setBalance({ accountId: h.visa, balanceCents: -1, date: TODAY }, TODAY)).toEqual({ ok: false, error: 'invalid' });
     expect(h.me.monthTotals('2026-12')).toEqual({ incomeCents: 0, spentCents: 0, netCents: 0 });
-    const kinds = h.me.listDay(TODAY).map((a) => [a.kind, a.amountCents]);
-    expect(kinds).toEqual([['adjust', 150000 - 124055], ['adjust', 10000], ['adjust', -4612]]);
+    expect(dayRows(h.db, TODAY)).toEqual([['adjust', 150000 - 124055], ['adjust', 10000], ['adjust', -4612]]);
   });
 
-  it('undo = deleting the entry puts every balance back', () => {
+  it('deleting a payment or card spending puts every balance back', () => {
     const h = household();
     const p = h.me.recordPayment({ fromId: h.chk, toId: h.visa, amountCents: 30000, date: TODAY }, TODAY);
-    const t = h.me.recordTransfer({ fromId: h.sav, toId: h.chk, amountCents: 100, date: TODAY });
-    const f = h.me.setBalance({ accountId: h.sav, balanceCents: 1, date: TODAY }, TODAY);
     const e = h.me.createEntry({ date: TODAY, amountCents: 700, categoryId: cat(h.me, 'Shopping'), note: '', accountId: h.visa });
-    for (const id of [p.ok && p.id, t.ok && t.id, f.ok && f.id, e]) expect(h.me.deleteEntry(id as number)).toBe(true);
+    expect(h.me.deleteDebtEntry(p.ok ? p.id : 0, TODAY)).toBe(true);
+    expect(h.me.deleteEntryForUndo(e)).toBeDefined();
     expect(h.me.listAccounts(TODAY).map((a) => a.balanceCents)).toEqual([284612, 845000, 124055, 981240]);
   });
 
@@ -220,7 +208,6 @@ describe('balances follow what you log', () => {
     h.me.setAccountArchived(h.visa, true);
     h.me.setAccountArchived(h.sav, true);
     expect(h.me.recordPayment({ fromId: h.chk, toId: h.visa, amountCents: 1, date: TODAY }, TODAY)).toEqual({ ok: false, error: 'not_found' });
-    expect(h.me.recordTransfer({ fromId: h.chk, toId: h.sav, amountCents: 1, date: TODAY })).toEqual({ ok: false, error: 'not_found' });
     expect(h.me.setBalance({ accountId: h.sav, balanceCents: 1, date: TODAY }, TODAY)).toEqual({ ok: false, error: 'not_found' });
     expect(() => h.me.createEntry({ date: TODAY, amountCents: 1, categoryId: cat(h.me, 'Rent'), note: '', accountId: h.visa })).toThrow();
   });
@@ -258,8 +245,8 @@ describe('loan interest (automatic)', () => {
     expect(h.me.accrueInterest('2026-10-31')).toBe(0); // nothing until Nov 1
     expect(h.me.accrueInterest('2026-12-17')).toBe(2); // Nov 1 and Dec 1
     expect(h.me.accrueInterest('2026-12-17')).toBe(0); // never twice
-    expect(h.me.listDay('2026-11-01').map((a) => [a.kind, a.amountCents])).toEqual([['interest', 2000]]);
-    expect(h.me.listDay('2026-12-01').map((a) => [a.kind, a.amountCents])).toEqual([['interest', 2040]]);
+    expect(dayRows(h.db, '2026-11-01')).toEqual([['interest', 2000]]);
+    expect(dayRows(h.db, '2026-12-01')).toEqual([['interest', 2040]]);
     expect(bal(h.me, card, '2026-12-17')).toBe(104040);
   });
 
@@ -270,7 +257,7 @@ describe('loan interest (automatic)', () => {
     h.me.recordPayment({ fromId: chk, toId: card, amountCents: 50000, date: '2026-10-20' }, '2026-10-20');
     h.me.recordPayment({ fromId: chk, toId: card, amountCents: 10000, date: '2026-11-01' }, '2026-10-20'); // dated on the 1st: next month
     h.me.accrueInterest('2026-11-05');
-    expect(h.me.listDay('2026-11-01').find((a) => a.kind === 'interest')?.amountCents).toBe(1000); // 2 % of $500
+    expect(dayRows(h.db, '2026-11-01').find((a) => a[0] === 'interest')?.[1]).toBe(1000); // 2 % of $500
   });
 
   it('nothing owed or no APR: no interest', () => {
@@ -345,8 +332,9 @@ describe('card interest comes from the statement', () => {
     expect(h.me.monthTotals('2026-12').spentCents).toBe(0); // not spending
     expect(h.me.recordCardInterest({ accountId: h.visa, amountCents: 100, date: '2026-12-28' })).toEqual({ ok: false, error: 'duplicate' });
     expect(h.me.recordCardInterest({ accountId: h.visa, amountCents: 100, date: '2027-01-05' }).ok).toBe(true);
-    // undo works like any entry
-    expect(h.me.deleteEntry(r.ok ? r.id : 0)).toBe(true);
+    // a mistake can be deleted
+    expect(h.me.deleteDebtEntry(r.ok ? r.id : 0, TODAY)).toBe(true);
+    expect(bal(h.me, h.visa)).toBe(124055); // the January one comes later
   });
 
   it('only on cards, only your own, only sensible amounts', () => {
@@ -357,45 +345,6 @@ describe('card interest comes from the statement', () => {
     expect(h.sam.recordCardInterest({ accountId: h.visa, amountCents: 100, date: TODAY })).toEqual({ ok: false, error: 'not_found' });
     h.me.setAccountArchived(h.visa, true);
     expect(h.me.recordCardInterest({ accountId: h.visa, amountCents: 100, date: TODAY })).toEqual({ ok: false, error: 'not_found' });
-  });
-});
-
-describe('today', () => {
-  it('spent, earned, paid today and the daily allowance (one rule)', () => {
-    const h = household();
-    h.me.setBudget(cat(h.me, 'Groceries'), '2026-12', 200000);
-    h.me.setBudget(cat(h.me, 'Eating out'), '2026-12', 80000);
-    h.me.setBudget(cat(h.me, 'Eating out'), '2026-11', 99999); // other month: ignored
-    h.me.createEntry({ date: '2026-12-03', amountCents: 141322, categoryId: cat(h.me, 'Groceries'), note: '', accountId: h.chk });
-    h.me.createEntry({ date: TODAY, amountCents: 6743, categoryId: cat(h.me, 'Groceries'), note: '', accountId: h.visa });
-    h.me.createEntry({ date: TODAY, amountCents: 210000, categoryId: cat(h.me, 'Salary'), note: '', accountId: h.chk });
-    h.me.createEntry({ date: '2026-11-30', amountCents: 50000, categoryId: cat(h.me, 'Rent'), note: '' });
-    h.me.recordPayment({ fromId: h.chk, toId: h.visa, amountCents: 30000, date: TODAY }, TODAY);
-    const t = h.me.todaySummary(TODAY);
-    expect(t).toEqual({
-      spentTodayCents: 6743,
-      earnedTodayCents: 210000,
-      paidTodayCents: 30000,
-      spentThisMonthCents: 141322 + 6743,
-      monthBudgetCents: 280000,
-      daysLeft: 15,
-      dailyCents: Math.floor((280000 - 141322) / 15),
-      leftTodayCents: Math.floor((280000 - 141322) / 15) - 6743,
-    });
-  });
-
-  it('listDay shows every kind of entry with names', () => {
-    const h = household();
-    h.me.createEntry({ date: TODAY, amountCents: 500, categoryId: cat(h.me, 'Groceries'), note: 'milk', accountId: h.visa });
-    h.me.recordPayment({ fromId: h.chk, toId: h.visa, amountCents: 1000, date: TODAY }, TODAY);
-    h.me.recordTransfer({ fromId: h.chk, toId: h.sav, amountCents: 2000, date: TODAY });
-    const day = h.me.listDay(TODAY);
-    expect(day.map((a) => [a.kind, a.categoryName, a.accountName, a.toAccountName])).toEqual([
-      ['transfer', null, 'Checking', 'Savings'],
-      ['payment', null, 'Checking', 'Visa'],
-      ['expense', 'Groceries', 'Visa', null],
-    ]);
-    expect(h.me.listDay('2026-12-16')).toEqual([]);
   });
 });
 
@@ -457,8 +406,8 @@ describe('privacy: nobody can see or touch another person\'s money', () => {
     expect(h.sam.listAccounts(TODAY, { includeArchived: true })).toEqual([]);
     expect(h.sam.getAccount(h.chk, TODAY)).toBeUndefined();
     expect(h.sam.listGoals(TODAY)).toEqual([]);
-    expect(h.sam.listDay(TODAY)).toEqual([]);
-    expect(h.sam.todaySummary(TODAY)).toMatchObject({ spentTodayCents: 0, paidTodayCents: 0 });
+    expect(h.sam.debtsOverview(TODAY)).toEqual({ accounts: [], hidden: [], owedCents: 0 });
+    expect(h.sam.debtPaymentsBetween('2026-01-01', '2027-12-31')).toEqual([]);
   });
 
   it("can't pay, move, fix, spend from, edit, archive, delete or set goals on them", () => {
@@ -467,8 +416,7 @@ describe('privacy: nobody can see or touch another person\'s money', () => {
     const samCard = acct(h.sam, { name: 'Sam card', kind: 'card', openingCents: 5000 });
     expect(h.sam.recordPayment({ fromId: h.chk, toId: samCard, amountCents: 100, date: TODAY }, TODAY)).toEqual({ ok: false, error: 'not_found' });
     expect(h.sam.recordPayment({ fromId: samChk, toId: h.visa, amountCents: 100, date: TODAY }, TODAY)).toEqual({ ok: false, error: 'not_found' });
-    expect(h.sam.recordTransfer({ fromId: samChk, toId: h.sav, amountCents: 100, date: TODAY })).toEqual({ ok: false, error: 'not_found' });
-    expect(h.sam.recordTransfer({ fromId: h.sav, toId: samChk, amountCents: 100, date: TODAY })).toEqual({ ok: false, error: 'not_found' });
+    expect(h.sam.recordPayment({ fromId: null, toId: h.visa, amountCents: 100, date: TODAY }, TODAY)).toEqual({ ok: false, error: 'not_found' });
     expect(h.sam.setBalance({ accountId: h.chk, balanceCents: 0, date: TODAY }, TODAY)).toEqual({ ok: false, error: 'not_found' });
     expect(() => h.sam.createEntry({ date: TODAY, amountCents: 1, categoryId: cat(h.sam, 'Rent'), note: '', accountId: h.visa })).toThrow();
     expect(h.sam.updateAccount(h.chk, { name: 'mine now' })).toEqual({ ok: false, error: 'not_found' });
@@ -487,8 +435,9 @@ describe('privacy: nobody can see or touch another person\'s money', () => {
     const e = h.me.createEntry({ date: TODAY, amountCents: 500, categoryId: cat(h.me, 'Groceries'), note: '', accountId: h.chk });
     const g = h.me.createGoal({ kind: 'payoff', accountId: h.visa }, TODAY);
     expect([p.ok, g.ok]).toEqual([true, true]);
-    expect(h.sam.deleteEntry(p.ok ? p.id : 0)).toBe(false);
-    expect(h.sam.deleteEntry(e)).toBe(false);
+    expect(h.sam.getDebtEntry(p.ok ? p.id : 0)).toBeUndefined();
+    expect(h.sam.deleteDebtEntry(p.ok ? p.id : 0, TODAY)).toBe(false);
+    expect(h.sam.deleteEntryForUndo(e)).toBeUndefined();
     expect(h.sam.updateEntry(e, { date: TODAY, amountCents: 1, categoryId: cat(h.sam, 'Groceries'), note: '' })).toBe(false);
     expect(h.sam.deleteGoal(g.ok ? g.id : 0)).toBe(false);
     expect(h.sam.updateGoal(g.ok ? g.id : 0, { name: 'x' })).toEqual({ ok: false, error: 'not_found' });
@@ -558,6 +507,10 @@ describe('migration 5', () => {
     expect(run(`INSERT INTO entries (user_id, kind, date, amount_cents, category_id, account_id) VALUES (${meId}, 'adjust', '2026-12-01', 5, ${g}, 1)`)).toThrow(/CHECK/);
     expect(run(`INSERT INTO entries (user_id, kind, date, amount_cents, account_id, to_account_id) VALUES (${meId}, 'payment', '2026-12-01', 5, 1, 3)`)).not.toThrow();
     expect(run(`INSERT INTO entries (user_id, kind, date, amount_cents, account_id) VALUES (${meId}, 'payment', '2026-12-01', 5, 1)`)).toThrow(/CHECK/); // no to-account
+    // a payment may come from outside the app's accounts; a move or a fix may not
+    expect(run(`INSERT INTO entries (user_id, kind, date, amount_cents, to_account_id) VALUES (${meId}, 'payment', '2026-12-01', 5, 3)`)).not.toThrow();
+    expect(run(`INSERT INTO entries (user_id, kind, date, amount_cents, to_account_id) VALUES (${meId}, 'transfer', '2026-12-01', 5, 3)`)).toThrow(/CHECK/);
+    expect(run(`INSERT INTO entries (user_id, kind, date, amount_cents) VALUES (${meId}, 'interest', '2026-12-01', 5)`)).toThrow(/CHECK/);
     expect(run(`INSERT INTO entries (user_id, kind, date, amount_cents, account_id, to_account_id) VALUES (${meId}, 'transfer', '2026-12-01', 5, 1, 1)`)).toThrow(/CHECK/);
     expect(run(`INSERT INTO entries (user_id, kind, date, amount_cents, account_id) VALUES (${meId}, 'interest', '2026-12-01', -5, 1)`)).toThrow(/CHECK/);
     expect(run(`INSERT INTO entries (user_id, kind, date, amount_cents, account_id) VALUES (${meId}, 'adjust', '2026-12-01', 0, 1)`)).toThrow(/CHECK/);
@@ -570,7 +523,6 @@ describe('one ownership rule', () => {
     const h = household();
     h.me.createEntry({ date: TODAY, amountCents: 1000, categoryId: cat(h.me, 'Groceries'), note: 'real', accountId: h.chk });
     h.me.recordPayment({ fromId: h.chk, toId: h.visa, amountCents: 5000, date: TODAY }, TODAY);
-    h.me.recordTransfer({ fromId: h.sav, toId: h.chk, amountCents: 7000, date: TODAY });
     h.me.setBalance({ accountId: h.sav, balanceCents: 1, date: TODAY }, TODAY);
     h.me.recordCardInterest({ accountId: h.visa, amountCents: 300, date: TODAY });
     expect(h.me.monthTotals('2026-12')).toEqual({ incomeCents: 0, spentCents: 1000, netCents: -1000 });
@@ -579,7 +531,5 @@ describe('one ownership rule', () => {
     expect(h.me.listEntries('2026-12').map((e) => e.note)).toEqual(['real']);
     expect(h.me.listEntriesBetween('2026-12', '2026-12')).toHaveLength(1);
     expect(h.me.countEntriesBetween('2026-12', '2026-12')).toBe(1);
-    // and "spent this month" agrees between the overview and today's line
-    expect(h.me.todaySummary(TODAY).spentThisMonthCents).toBe(h.me.monthTotals('2026-12').spentCents);
   });
 });

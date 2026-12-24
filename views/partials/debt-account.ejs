@@ -1,0 +1,88 @@
+<div class="sheet-head">
+  <h2><%= d.name %></h2>
+  <a class="icon-btn" href="/savings" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<div class="sumcard acct-sum debt-sum">
+  <strong><%= money(d.owedCents) %></strong>
+  <span><%= d.kind === 'card' ? 'Owed on this card' : 'Left to pay on this loan' %> · <%= d.rateText %></span>
+  <% if (d.minCents || d.planCents) { %>
+    <span><% if (d.minCents) { %>Minimum <%= money(d.minCents) %><% } %><% if (d.minCents && d.planCents) { %> · <% } %><% if (d.planCents) { %>you plan <%= money(d.planCents) %> a month<% } %></span>
+  <% } %>
+  <% if (d.dueText) { %><span class="due"><%= d.dueText %></span><% } %>
+  <% if (d.paidThisMonthCents) { %><span class="inc">Paid <%= money(d.paidThisMonthCents) %> this month</span><% } %>
+</div>
+<% if (d.paidPct !== null) { %>
+  <progress class="prog" max="100" value="<%= d.paidPct %>"><%= d.paidPct %>%</progress>
+  <p class="hint"><%= d.paidPct %>% of the <%= money(d.openingCents) %> owed when you added it is paid off.</p>
+<% } %>
+<p class="hint"><%= d.payoffText %></p>
+
+<% if (!d.archived) { %>
+  <div class="acts">
+    <% if (d.owedCents > 0) { %>
+      <a class="btn btn-primary" href="/savings/debts/<%= d.id %>/pay" hx-get="/savings/debts/<%= d.id %>/pay" hx-target="#sheet-body">Add payment</a>
+    <% } %>
+    <% if (d.kind === 'card') { %>
+      <a class="btn btn-secondary" href="/savings/debts/<%= d.id %>/interest" hx-get="/savings/debts/<%= d.id %>/interest" hx-target="#sheet-body">Add interest</a>
+    <% } %>
+    <a class="btn btn-secondary" href="/savings/debts/<%= d.id %>/edit" hx-get="/savings/debts/<%= d.id %>/edit" hx-target="#sheet-body">Edit</a>
+    <% if (d.goal || d.owedCents > 0) { %>
+      <a class="btn btn-secondary" href="/savings/debts/<%= d.id %>/goal" hx-get="/savings/debts/<%= d.id %>/goal" hx-target="#sheet-body">Payoff goal</a>
+    <% } %>
+  </div>
+<% } %>
+
+<% if (d.goal) {
+     const g = d.goal; const st = g.progress.status; %>
+  <h3 class="day">Payoff goal<%= g.name ? ': ' + g.name : '' %></h3>
+  <p class="hint">
+    <% if (st === 'done') { %><span class="t-ok">Paid off. Well done!</span>
+    <% } else if (!g.byMonth) { %>No date set. <%= Math.round(g.progress.pct * 100) %>% paid off since you set it.
+    <% } else if (g.byMonth < thisMonth) { %>The date (<%= shortMonth(g.byMonth) %>) has passed: <%= money(g.currentCents) %> to go. Pick a new one.
+    <% } else { %>By <%= shortMonth(g.byMonth) %>: <span class="<%= st === 'on_track' ? 't-ok' : 't-warn' %>"><%= st === 'on_track' ? 'on track' : 'behind' %></span><% if (g.progress.neededCents) { %>. Pay <%= money(g.progress.neededCents) %> a month to make it<% } %>.
+    <% } %>
+  </p>
+<% } %>
+
+<h3 class="day">History</h3>
+<% if (history.length) { %>
+  <ul class="rows">
+    <% history.forEach(function (e) { %>
+      <% const line = (e.sign > 0 ? '+' : '−') + money(Math.abs(e.amountCents)); %>
+      <% if (e.editable === 'debt') { %>
+        <li><a class="row hist" href="/savings/debt-entries/<%= e.id %>/delete" hx-get="/savings/debt-entries/<%= e.id %>/delete" hx-target="#sheet-body"
+               aria-label="<%= e.label %>, <%= money(Math.abs(e.amountCents)) %>, <%= e.when %>: delete">
+          <span class="row-text"><strong><%= e.label %></strong><small><%= e.when %><%= e.future ? ' · scheduled' : '' %><%= e.note ? ' · ' + e.note : '' %></small></span>
+          <span class="amt inc"><%= line %></span>
+        </a></li>
+      <% } else if (e.editable === 'entry') { %>
+        <li><a class="row hist" href="/entries/<%= e.id %>/edit?back=%2Fsavings" hx-get="/entries/<%= e.id %>/edit?back=%2Fsavings" hx-target="#sheet-body"
+               aria-label="Edit: <%= e.label %>, <%= money(Math.abs(e.amountCents)) %>, <%= e.when %>">
+          <span class="row-text"><strong><%= e.label %></strong><small><%= e.when %><%= e.future ? ' · scheduled' : '' %><%= e.note ? ' · ' + e.note : '' %></small></span>
+          <span class="amt <%= e.sign < 0 ? 'inc' : '' %>"><%= line %></span>
+        </a></li>
+      <% } else { %>
+        <li class="row hist">
+          <span class="row-text"><strong><%= e.label %></strong><small><%= e.when %><%= e.future ? ' · scheduled' : '' %><%= e.note ? ' · ' + e.note : '' %></small></span>
+          <span class="amt <%= e.sign < 0 ? 'inc' : '' %>"><%= line %></span>
+        </li>
+      <% } %>
+    <% }); %>
+  </ul>
+  <p class="hint">+ means you owe more, − means you owe less. Tap a payment<%= d.kind === 'card' ? ' or statement interest' : '' %> to delete it if it was a mistake.</p>
+<% } else { %>
+  <p class="note">Nothing yet. Payments, interest and what you buy with it<%= d.kind === 'card' ? ' (pick it under "Paid with" when you add an expense)' : '' %> show up here.</p>
+<% } %>
+
+<% if (!history.length) { %>
+  <a class="btn btn-danger sheet-link" href="/savings/debts/<%= d.id %>/delete"
+     hx-get="/savings/debts/<%= d.id %>/delete" hx-target="#sheet-body">Delete this <%= d.kind === 'card' ? 'card' : 'loan' %></a>
+<% } else { %>
+  <form method="post" action="/savings/debts/<%= d.id %>/<%= d.archived ? 'restore' : 'archive' %>"
+        hx-post="/savings/debts/<%= d.id %>/<%= d.archived ? 'restore' : 'archive' %>"
+        hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form tight">
+    <input type="hidden" name="_csrf" value="<%= csrf %>">
+    <button type="submit" class="btn btn-secondary"><%= d.archived ? 'Show it again' : 'Hide it' %></button>
+  </form>
+  <% if (!d.archived) { %><p class="hint">Hiding keeps its history<%= d.kind === 'loan' && d.aprBp > 0 && d.owedCents > 0 ? ', and interest is still added' : '' %>.</p><% } %>
+<% } %>

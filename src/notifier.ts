@@ -14,9 +14,10 @@
 // Lock-screen text never shows balances or amounts, except the person's own opt-in digest.
 import type { Db } from './db/index.js';
 import { createNotifyRepo, createRepo, type NotifyPerson, type NotifyRepo, type PushTarget, type Repo } from './db/repo.js';
+import { IMPORT_TTL_MS } from './routes/import.js';
 import { badgeInfo, milestoneOf, streakInfo } from './habits.js';
 import { formatCents } from './money.js';
-import { hourIn, monthName, prevMonth, shiftDay, todayIn } from './months.js';
+import { hourIn, monthName, prevMonth, shiftDay, sqlTime, todayIn } from './months.js';
 import { runRecurring } from './recurring.js';
 import {
   generateVapidKeys,
@@ -92,7 +93,6 @@ const ORIGIN_RE = /^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/;
 const HOUR_S = 3600;
 
 /** 'YYYY-MM-DD HH:MM:SS' (UTC), the format SQLite's datetime() uses. */
-const sqlTime = (d: Date): string => d.toISOString().replace('T', ' ').slice(0, 19);
 
 const tagOf = (s: string): string => s.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 60);
 
@@ -355,6 +355,13 @@ export function createNotifier(opts: NotifierOptions): Notifier {
       notify.pruneLog(sqlTime(new Date(at.getTime() - LOG_KEEP_DAYS * 86_400_000)));
     } catch (err) {
       log(`notifier: prune failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    try {
+      // bank files nobody confirmed or cancelled within a day, and the lines of finished imports
+      // (for everyone, whether or not they open Import again; the first tick runs at startup)
+      notify.pruneImports(sqlTime(new Date(at.getTime() - IMPORT_TTL_MS)));
+    } catch (err) {
+      log(`notifier: import prune failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

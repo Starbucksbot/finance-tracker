@@ -22,6 +22,9 @@ import {
 import { openDb } from '../src/db/index.js';
 import { createAuthRepo } from '../src/db/repo.js';
 
+// Files this creates (a snapshot before an upgrade) are readable by their owner only.
+process.umask(0o077);
+
 function fail(msg: string): never {
   console.error(msg);
   process.exit(1);

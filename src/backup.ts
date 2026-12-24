@@ -1,10 +1,38 @@
-import { mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { chmod, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Db } from './db/index.js';
 
 const BACKUP_RE = /^finance-\d{4}-\d{2}-\d{2}\.db$/;
 const PARTIAL_RE = /^finance-\d{4}-\d{2}-\d{2}\.db\.partial$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** /healthz reports unhealthy when the newest good backup is older than this. */
+export const BACKUP_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * What the backup job last did, kept in memory. `/healthz` reads it, so a backup that keeps
+ * failing turns the container `unhealthy` in `docker compose ps` instead of only showing up in
+ * a log nobody reads.
+ */
+export interface BackupStatus {
+  /** When the job started (the clock for "overdue" until a first backup is known). */
+  startedAt: Date;
+  /** The newest good backup: one made by this process, or the newest file found at startup. */
+  lastOkAt: Date | null;
+  lastFailedAt: Date | null;
+  lastError: string | null;
+}
+
+export function newBackupStatus(now: Date): BackupStatus {
+  return { startedAt: now, lastOkAt: null, lastFailedAt: null, lastError: null };
+}
+
+/** Why backups aren't healthy, or null when they are. Never includes any data. */
+export function backupProblem(status: BackupStatus, now: Date, maxAgeMs = BACKUP_MAX_AGE_MS): string | null {
+  const { lastOkAt, lastFailedAt } = status;
+  if (lastFailedAt && (!lastOkAt || lastFailedAt.getTime() >= lastOkAt.getTime())) return 'backup failed';
+  const since = (lastOkAt ?? status.startedAt).getTime();
+  return now.getTime() - since > maxAgeMs ? 'backup overdue' : null;
+}
 
 export interface BackupOptions {
   db: Db;
@@ -14,6 +42,10 @@ export interface BackupOptions {
   /** Hour of day (UTC) for the nightly run. */
   hourUtc: number;
   log?: (msg: string) => void;
+  /** Failures go here (main.ts: stderr). Default: `log`. */
+  logError?: (msg: string) => void;
+  /** Updated after every run (see BackupStatus). */
+  status?: BackupStatus;
   /** Injectable for tests. */
   now?: () => Date;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -48,18 +80,27 @@ export async function pruneBackups(dir: string, keep: number): Promise<string[]>
  */
 export async function runBackup(opts: BackupOptions): Promise<string | null> {
   const log = opts.log ?? (() => {});
+  const logError = opts.logError ?? log;
   const now = opts.now ?? (() => new Date());
   try {
-    await mkdir(opts.dir, { recursive: true });
+    // Owner-only: the copies hold everyone's money data and password hashes.
+    await mkdir(opts.dir, { recursive: true, mode: 0o700 });
     const finalPath = join(opts.dir, backupFileName(now()));
     const tmpPath = `${finalPath}.partial`;
     await opts.db.backup(tmpPath);
+    await chmod(tmpPath, 0o600);
     await rename(tmpPath, finalPath);
     const removed = await pruneBackups(opts.dir, opts.keep);
+    if (opts.status) opts.status.lastOkAt = now();
     log(`backup ok file=${finalPath} pruned=${removed.length}`);
     return finalPath;
   } catch (err) {
-    log(`backup failed: ${err instanceof Error ? err.message : String(err)}`);
+    const message = err instanceof Error ? err.message : String(err);
+    if (opts.status) {
+      opts.status.lastFailedAt = now();
+      opts.status.lastError = message;
+    }
+    logError(`backup failed: ${message} (BACKUP FAILED: /healthz reports unhealthy until a backup works again)`);
     return null;
   }
 }
@@ -72,7 +113,26 @@ async function exists(dir: string, name: string): Promise<boolean> {
   }
 }
 
+/** When the newest dated backup in `dir` was written, or null if there is none. */
+export async function newestBackupTime(dir: string): Promise<Date | null> {
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return null;
+  }
+  const newest = names.filter((n) => BACKUP_RE.test(n)).sort().at(-1);
+  if (!newest) return null;
+  try {
+    return (await stat(join(dir, newest))).mtime;
+  } catch {
+    return null;
+  }
+}
+
 export interface BackupJob {
+  /** What the job last did (for /healthz). */
+  status: BackupStatus;
   /** Resolves when the startup check (and backup, if needed) is done. */
   startup: Promise<void>;
   /** Stop scheduling and wait for any backup in progress. */
@@ -80,8 +140,10 @@ export interface BackupJob {
 }
 
 /** Backs up at startup if today's file is missing, then every day at `hourUtc`. */
-export function startBackups(opts: BackupOptions): BackupJob {
-  const now = opts.now ?? (() => new Date());
+export function startBackups(options: BackupOptions): BackupJob {
+  const now = options.now ?? (() => new Date());
+  const status = options.status ?? newBackupStatus(now());
+  const opts: BackupOptions = { ...options, status };
   const setTimer =
     opts.setTimer ??
     ((fn: () => void, ms: number): unknown => {
@@ -103,6 +165,7 @@ export function startBackups(opts: BackupOptions): BackupJob {
   };
 
   const startup = (async (): Promise<void> => {
+    status.lastOkAt ??= await newestBackupTime(opts.dir);
     if (!(await exists(opts.dir, backupFileName(now())))) {
       running = runBackup(opts);
       await running;
@@ -111,6 +174,7 @@ export function startBackups(opts: BackupOptions): BackupJob {
   arm();
 
   return {
+    status,
     startup,
     async stop() {
       stopped = true;

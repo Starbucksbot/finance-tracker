@@ -279,7 +279,7 @@ describe('app.js: keeping this phone\'s subscription right', () => {
 
   it('signed-in pages ask for a sync; the login page does not', async () => {
     const t = await setup();
-    expect((await t.me.get('/')).text).toMatch(/<body [^>]*data-push-sync>/);
+    expect((await t.me.get('/')).text).toMatch(/<body [^>]*data-push-sync[ >]/);
     expect((await request(t.app).get('/login')).text).not.toContain('data-push-sync');
   });
 

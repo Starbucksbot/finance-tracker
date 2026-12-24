@@ -29,15 +29,12 @@
       <% }); %>
     </select>
     <% if (errors.accountId) { %><p class="msg msg-error" role="alert"><%= errors.accountId %></p><% } %>
-    <p class="hint">Everyone signed in to this app sees the goal's total, not only the people in it. While you're the only one in it, that total is your account's balance: only you see it until a second person joins. With two people in it, each can work out the other's share.</p>
+    <p class="hint">Everyone signed in to this app sees the goal's progress, never anyone's account. While you're the only one in it, only you see the total. With two people in it, the total stays hidden (it would show the other person's balance); it shows once three or more are in. Everyone in a goal uses the same currency.</p>
   <% } %>
 
   <button type="submit" class="btn btn-primary">Save</button>
 </form>
 <% if (goal) { %>
-  <form method="post" action="/savings/shared/<%= goal.id %>/archive" hx-post="/savings/shared/<%= goal.id %>/archive"
-        hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form tight">
-    <input type="hidden" name="_csrf" value="<%= csrf %>">
-    <button type="submit" class="btn btn-danger">Remove this goal for everyone</button>
-  </form>
+  <a class="btn btn-danger sheet-link btn-apart" href="/savings/shared/<%= goal.id %>/archive"
+     hx-get="/savings/shared/<%= goal.id %>/archive" hx-target="#sheet-body">Remove this goal for everyone</a>
 <% } %>

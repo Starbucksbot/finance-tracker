@@ -16,7 +16,9 @@ function repos() {
   };
   const aId = mk('ann', 'Ann');
   const bId = mk('ben', 'Ben');
-  return { db, aId, bId, a: createRepo(db, aId), b: createRepo(db, bId), hh: createHouseholdRepo(db) };
+  // Cy is in no goal: a third person who sees totals of two others exactly
+  const cId = mk('cy', 'Cy');
+  return { db, aId, bId, cId, a: createRepo(db, aId), b: createRepo(db, bId), c: createRepo(db, cId), hh: createHouseholdRepo(db) };
 }
 
 function acct(r: Repo, name: string, kind: 'savings' | 'investment' | 'checking', openingCents: number): number {
@@ -33,14 +35,17 @@ function goal(hh: ReturnType<typeof createHouseholdRepo>, by: number, name: stri
 
 describe('household repo', () => {
   it('totals every member\'s linked account; each viewer sees only their own account', () => {
-    const { a, b, aId, bId, hh } = repos();
+    const { a, b, aId, bId, cId, hh } = repos();
     const aSav = acct(a, 'Ann HYSA', 'savings', 30_000);
     const bInv = acct(b, 'Ben Brokerage', 'investment', 20_000);
     const id = goal(hh, aId, 'Roof', 100_000, aSav);
     expect(hh.join(bId, id, bInv)).toBe('ok');
 
+    // Cy (not in it) sees the exact total of two people; Ann and Ben, each in it with one other
+    // person, see no progress at all (total − own would be the other's balance)
+    expect(hh.get(cId, id, TODAY)).toMatchObject({ totalCents: 50_000, pct: 0.5, totalShown: 'exact' });
     const seenByA = hh.get(aId, id, TODAY)!;
-    expect(seenByA).toMatchObject({ name: 'Roof', targetCents: 100_000, totalCents: 50_000, pct: 0.5, isCreator: true });
+    expect(seenByA).toMatchObject({ name: 'Roof', targetCents: 100_000, totalCents: 0, pct: 0, totalShown: 'hidden', isCreator: true });
     expect(seenByA.members).toEqual(['Ann', 'Ben']);
     expect(seenByA.mine).toEqual({ accountId: aSav, accountName: 'Ann HYSA', balanceCents: 30_000 });
 
@@ -52,10 +57,11 @@ describe('household repo', () => {
 
     // deposits move the total
     a.recordDeposit({ accountId: aSav, amountCents: 25_000, date: '2026-12-10' }, TODAY);
-    expect(hh.get(bId, id, TODAY)!.totalCents).toBe(75_000);
+    expect(hh.get(cId, id, TODAY)!.totalCents).toBe(75_000);
+    expect(hh.get(bId, id, TODAY)!.pct).toBe(0); // still hidden from the two of them
     // future-dated money isn't counted yet
     a.recordDeposit({ accountId: aSav, amountCents: 1_000, date: '2026-12-30' }, TODAY);
-    expect(hh.get(bId, id, TODAY)!.totalCents).toBe(75_000);
+    expect(hh.get(cId, id, TODAY)!.totalCents).toBe(75_000);
   });
 
   it('joining needs one of your own open savings/investment accounts', () => {
@@ -77,15 +83,15 @@ describe('household repo', () => {
   });
 
   it('switching accounts keeps one membership; leaving drops the share', () => {
-    const { a, b, aId, bId, hh } = repos();
+    const { a, b, aId, bId, cId, hh } = repos();
     const aSav = acct(a, 'A1', 'savings', 30_000);
     const b1 = acct(b, 'B1', 'savings', 10_000);
     const b2 = acct(b, 'B2', 'investment', 40_000);
     const id = goal(hh, aId, 'Roof', 100_000, aSav);
     expect(hh.join(bId, id, b1)).toBe('ok');
-    expect(hh.get(aId, id, TODAY)!.totalCents).toBe(40_000);
+    expect(hh.get(cId, id, TODAY)!.totalCents).toBe(40_000);
     expect(hh.join(bId, id, b2)).toBe('ok');
-    expect(hh.get(aId, id, TODAY)!.totalCents).toBe(70_000);
+    expect(hh.get(cId, id, TODAY)!.totalCents).toBe(70_000);
     expect(hh.get(aId, id, TODAY)!.members).toEqual(['Ann', 'Ben']);
     expect(hh.leave(bId, id)).toBe(true);
     expect(hh.leave(bId, id)).toBe(false);
@@ -93,6 +99,72 @@ describe('household repo', () => {
     expect(g.totalCents).toBe(30_000);
     expect(g.members).toEqual(['Ann']);
     expect(hh.get(bId, id, TODAY)!.mine).toBeNull();
+  });
+
+  it("join, peek, leave: no one learns a lone member's exact balance", () => {
+    const { a, c, aId, cId, hh } = repos();
+    const aSav = acct(a, 'Ann HYSA', 'savings', 1_234_567);
+    const id = goal(hh, aId, 'Trip', 5_000_000, aSav);
+    expect(hh.get(cId, id, TODAY)).toMatchObject({ totalShown: 'hidden', totalHidden: true, totalCents: 0, pct: 0 });
+    // Cy opens an empty account and joins with it to read the total as "total − 0"
+    const empty = acct(c, 'Empty', 'savings', 0);
+    expect(hh.join(cId, id, empty)).toBe('ok');
+    const peek = hh.get(cId, id, TODAY)!;
+    expect(peek.totalShown).toBe('hidden');
+    expect(peek.totalCents).toBe(0);
+    expect(peek.pct).toBe(0);
+    expect(JSON.stringify(hh.list(cId, TODAY))).not.toContain('1234567');
+    expect(hh.leave(cId, id)).toBe(true);
+    expect(hh.get(cId, id, TODAY)).toMatchObject({ totalShown: 'hidden', totalCents: 0 });
+    // Ann alone sees her own total exactly
+    expect(hh.get(aId, id, TODAY)).toMatchObject({ totalShown: 'exact', totalCents: 1_234_567 });
+  });
+
+  it("moving your own balance never moves what you see of a two-person goal (no probing the other's balance)", () => {
+    const { a, c, aId, cId, hh } = repos();
+    const id = goal(hh, aId, 'Trip', 10_000_000, acct(a, 'Ann HYSA', 'savings', 1_234_567));
+    const probe = acct(c, 'Probe', 'investment', 0);
+    expect(hh.join(cId, id, probe)).toBe('ok');
+    const seen = new Set<string>();
+    for (const value of [1, 500_000, 765_433, 765_434, 2_000_000, 8_765_433, 9_999_999]) {
+      expect(c.setBalance({ accountId: probe, balanceCents: value, date: TODAY }, TODAY).ok).toBe(true);
+      const g = hh.get(cId, id, TODAY)!;
+      seen.add(JSON.stringify({ t: g.totalCents, p: g.pct, s: g.totalShown }));
+      // badges/pushes use the same shown value: nothing for a two-person goal
+      expect(hh.progressFor(cId, TODAY)).toEqual([]);
+      expect(hh.progressFor(aId, TODAY)).toEqual([]);
+    }
+    expect([...seen]).toEqual([JSON.stringify({ t: 0, p: 0, s: 'hidden' })]);
+  });
+
+  it('with three people in it, members see the exact total (no one balance can be worked out)', () => {
+    const { a, b, c, aId, bId, cId, hh } = repos();
+    const id = goal(hh, aId, 'Roof', 100_000, acct(a, 'A', 'savings', 10_000));
+    hh.join(bId, id, acct(b, 'B', 'savings', 20_000));
+    hh.join(cId, id, acct(c, 'C', 'savings', 30_000));
+    for (const v of [aId, bId, cId]) expect(hh.get(v, id, TODAY)).toMatchObject({ totalShown: 'exact', totalCents: 60_000, pct: 0.6 });
+  });
+
+  it('only people with the same currency share a goal; the goal carries it', () => {
+    const { db, a, b, aId, bId, cId, hh } = repos();
+    const auth = createAuthRepo(db);
+    const id = goal(hh, aId, 'Roof', 100_000, acct(a, 'A', 'savings', 10_000));
+    expect(hh.get(cId, id, TODAY)!.currency).toBe('USD'); // no currency picked = the server's
+    auth.setPreferences(bId, { currency: 'CAD', timeZone: 'UTC' });
+    expect(hh.join(bId, id, acct(b, 'B', 'savings', 20_000))).toBe('other_currency');
+    expect(hh.get(aId, id, TODAY)!.members).toEqual(['Ann']);
+    // Ann can't switch to EUR while she shares it with someone on USD …
+    auth.setPreferences(bId, { currency: 'USD', timeZone: 'UTC' });
+    expect(hh.join(bId, id, b.listAccounts(TODAY)[0]!.id)).toBe('ok');
+    expect(hh.currencyClash(aId, 'EUR')).toEqual(['Roof']);
+    expect(hh.currencyClash(aId, 'USD')).toEqual([]);
+    // … but alone in a goal she can
+    const solo = goal(hh, aId, 'Solo', 1_000, null);
+    expect(solo).toBeGreaterThan(0);
+    hh.leave(bId, id);
+    expect(hh.currencyClash(aId, 'EUR')).toEqual([]);
+    auth.setPreferences(aId, { currency: 'EUR', timeZone: 'UTC' });
+    expect(hh.get(cId, id, TODAY)!.currency).toBe('EUR');
   });
 
   it('only the creator renames or archives; archived goals are hidden', () => {
@@ -130,7 +202,7 @@ describe('household repo', () => {
   });
 
   it('hh-<id>-<pct> badges for every member through checkBadges; none for non-members', () => {
-    const { db, a, b, aId, bId, hh } = repos();
+    const { db, a, b, aId, bId, cId, hh } = repos();
     const auth = createAuthRepo(db);
     const c = auth.createUser({ username: 'cal', displayName: 'Cal', passwordHash: 'h' });
     if (!c.ok) throw new Error('dup');
@@ -139,9 +211,15 @@ describe('household repo', () => {
     const bInv = acct(b, 'B1', 'investment', 30_000);
     const id = goal(hh, aId, 'Roof', 100_000, aSav);
     hh.join(bId, id, bInv);
+    // two people: the total is hidden from both, so no milestones either (they'd give it away)
+    expect(a.checkBadges(TODAY)).toEqual([]);
+    expect(b.checkBadges(TODAY)).toEqual([]);
+    expect(cal.checkBadges(TODAY)).toEqual([]);
+    // a third person (with an empty account) joins: the total shows, and so do the milestones
+    expect(hh.join(c.id, id, acct(cal, 'C1', 'savings', 0))).toBe('ok');
     expect(a.checkBadges(TODAY)).toEqual([`hh-${id}-25`, `hh-${id}-50`]);
     expect(b.checkBadges(TODAY)).toEqual([`hh-${id}-25`, `hh-${id}-50`]);
-    expect(cal.checkBadges(TODAY)).toEqual([]);
+    expect(createRepo(db, cId).checkBadges(TODAY)).toEqual([]); // not in it
     expect(b.checkBadges(TODAY)).toEqual([]); // idempotent
     a.recordDeposit({ accountId: aSav, amountCents: 40_000, date: TODAY }, TODAY);
     expect(b.checkBadges(TODAY)).toEqual([`hh-${id}-75`, `hh-${id}-100`]);
@@ -183,7 +261,8 @@ describe('shared goal pages', () => {
     const annSheet = (await h.ann.get(`/savings/shared/${id}`, true)).text;
     expect(annSheet).toContain('Secret Stash');
     expect(annSheet).toContain('$1,234.56');
-    expect(annSheet).toContain('$1,734.56'); // the total
+    expect(annSheet).not.toContain('$1,734.56'); // with Ben's in it, total − hers = his
+    expect(annSheet).toContain('progress shows once a third person joins');
 
     const pages = [
       '/savings',
@@ -203,9 +282,12 @@ describe('shared goal pages', () => {
         expect(r.text, url).not.toContain(`<option value="${h.secret}"`);
       }
     }
-    // Ben sees the total, the names and his own account.
+    // Ben sees no progress (with two people any total would give Ann's balance away), the
+    // names and his own account.
     const benSheet = (await h.ben.get(`/savings/shared/${id}`, true)).text;
-    expect(benSheet).toContain('$1,734.56');
+    expect(benSheet).not.toContain('$1,734.56');
+    expect(benSheet).not.toContain('About');
+    expect(benSheet).toContain('progress shows once a third person joins');
     expect(benSheet).toContain('Ben Rainy Day');
     expect(benSheet).toContain('Ben, me'); // member display names
     // and the refreshed Savings view after his own POSTs carries nothing of Ann's either
@@ -224,11 +306,11 @@ describe('shared goal pages', () => {
       return r.id;
     })();
     const sheet = (await h.ben.get(`/savings/shared/${id}/join`, true)).text;
-    expect(sheet).toContain("Everyone signed in to this app sees the goal's total, not only the people in it.");
-    expect(sheet).toContain("While you're the only one in it, that total is your account's balance");
-    expect(sheet).toContain("With two people in it, each can work out the other's share.");
+    expect(sheet).toContain("Everyone signed in to this app sees the goal's progress, never anyone's account.");
+    expect(sheet).toContain("While you're the only one in it, only you see the total.");
+    expect(sheet).toContain('With two people in it, the total stays hidden');
     expect(sheet).toContain('Ben Rainy Day');
-    expect((await h.ben.get('/savings/shared/new', true)).text).toContain("Everyone signed in to this app sees the goal's total");
+    expect((await h.ben.get('/savings/shared/new', true)).text).toContain("Everyone signed in to this app sees the goal's progress");
   });
 
   it('a one-person goal\'s total (their exact balance) is not shown to anyone else', async () => {
@@ -244,15 +326,17 @@ describe('shared goal pages', () => {
         expect(r.text, url).toContain('$10,000.00'); // the goal itself is still listed
       }
     }
-    expect((await h.ben.get(`/savings/shared/${id}`, true)).text).toContain('The total shows once two people are in');
+    expect((await h.ben.get(`/savings/shared/${id}`, true)).text).toContain('The total shows once more people are in');
     const hh = createHouseholdRepo(h.db);
     expect(hh.get(h.bId, id, TODAY)).toMatchObject({ totalCents: 0, pct: 0, totalHidden: true });
     // Ann, in it, sees her own total
     expect(hh.get(h.userId, id, TODAY)).toMatchObject({ totalCents: 123_456, totalHidden: false });
     expect((await h.ann.get(`/savings/shared/${id}`, true)).text).toContain('$1,234.56');
-    // once Ben joins, the total is shared
+    // once Ben joins, the total is hidden from both while they're two
     expect(hh.join(h.bId, id, h.benSav)).toBe('ok');
-    expect(hh.get(h.bId, id, TODAY)).toMatchObject({ totalCents: 173_456, totalHidden: false });
+    expect(hh.get(h.bId, id, TODAY)).toMatchObject({ totalCents: 0, totalHidden: true, totalShown: 'hidden', pct: 0 });
+    expect(hh.get(h.userId, id, TODAY)).toMatchObject({ totalCents: 0, totalHidden: true, pct: 0 });
+    expect((await h.ben.get(`/savings/shared/${id}`, true)).text).not.toContain('1,234.56');
   });
 
   it('joining with someone else\'s account is refused', async () => {
@@ -291,7 +375,7 @@ describe('shared goal pages', () => {
     const h = await household();
     const id = goal(createHouseholdRepo(h.db), h.userId, 'House', 1_000_000, h.secret);
     await h.ben.post(`/savings/shared/${id}/join`, { accountId: String(h.benSav) });
-    expect((await h.ann.get('/savings')).text).toContain('$1,734.56 of $10,000.00');
+    expect((await h.ann.get('/savings')).text).toContain('total shows with three people');
     const res = await h.ben.post(`/savings/shared/${id}/leave`, {}, true);
     expect(res.status).toBe(200);
     expect(res.headers['hx-trigger']).toBe('closeSheet');
@@ -346,6 +430,12 @@ describe('shared goal pages', () => {
     const h = await household();
     const id = goal(createHouseholdRepo(h.db), h.userId, 'Halfway', 300_000, h.secret);
     await h.ben.post(`/savings/shared/${id}/join`, { accountId: String(h.benSav) });
+    // with two people in it the total (and so any milestone) stays hidden
+    expect((await h.ben.get('/savings')).text).not.toContain('class="celebrate"');
+    // a third person joins: the total shows, and the milestone is celebrated
+    addUser(h.db, 'cy', 'cy-password-12', 'Cy');
+    const cyId = h.db.prepare("SELECT id FROM users WHERE username = 'cy'").pluck().get() as number;
+    expect(createHouseholdRepo(h.db).join(cyId, id, acct(createRepo(h.db, cyId), 'Cy Save', 'savings', 0))).toBe('ok');
     const first = (await h.ben.get('/savings')).text;
     expect(first).toContain('class="celebrate"');
     expect(first).toContain('Halfway · 50%');

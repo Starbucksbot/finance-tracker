@@ -1,5 +1,5 @@
 <%- include('partials/head', { title, csrf: locals.csrf || '' }) %>
-<main class="page">
+<main class="page" data-error-page<% if (locals.reload) { %> data-reload<% } %>>
   <h1><%= title %></h1>
   <p class="muted"><%= message %></p>
   <a class="btn btn-secondary" href="<%= locals.back || (locals.signedIn ? '/' : '/login') %>">Go back</a>

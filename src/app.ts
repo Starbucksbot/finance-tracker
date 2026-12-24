@@ -2,8 +2,9 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { join } from 'node:path';
 import { currencySymbol, formatCents } from './money.js';
-import { csrfProtection, requireLogin, requireOwnPassword, sessionMiddleware } from './auth.js';
-import type { Config } from './config.js';
+import { todayIn } from './months.js';
+import { cookieNames, csrfProtection, requireLogin, requireOwnPassword, sessionMiddleware, signedInUser } from './auth.js';
+import { prefsFor, type Config, type Prefs } from './config.js';
 import type { Db } from './db/index.js';
 import { createAuthRepo, createHouseholdRepo, createRepo, createStreakBoardRepo } from './db/repo.js';
 import { loginRouter } from './routes/login.js';
@@ -16,7 +17,8 @@ import { exportRouter } from './routes/export.js';
 import { moreRouter } from './routes/more.js';
 import { passwordRouter } from './routes/password.js';
 import { settingsRouter } from './routes/settings.js';
-import { savingsRouter } from './routes/savings.js';
+import { savingsLocals, savingsRouter } from './routes/savings.js';
+import { debtsRouter } from './routes/debts.js';
 import { sharedGoalsRouter } from './routes/shared.js';
 import { recurringRouter } from './routes/recurring.js';
 import { billsRouter } from './routes/bills.js';
@@ -26,7 +28,7 @@ import { yearRouter } from './routes/year.js';
 import { runRecurring } from './recurring.js';
 import { createNotifier, type Notifier } from './notifier.js';
 import { pushRouter } from './routes/push.js';
-import { makeRouteCtx, safeBack, type Prefs } from './routes/ctx.js';
+import { makeRouteCtx, safeBack } from './routes/ctx.js';
 
 export interface AppDeps {
   config: Config;
@@ -40,6 +42,11 @@ export interface AppDeps {
    * started, so routes still work (key, subscribe, test).
    */
   notifier?: Notifier;
+  /**
+   * Why backups aren't healthy right now, or null (main.ts passes the backup job's status).
+   * /healthz turns 503 when this returns something.
+   */
+  backupProblem?: () => string | null;
 }
 
 const CSP = [
@@ -64,6 +71,7 @@ export function createApp(
   // views/, public/ and node_modules/ are found from the working directory (the app root).
   const rootDir = process.cwd();
   const authRepo = createAuthRepo(db);
+  const cookies = cookieNames(config);
   // Each signed-in request runs inside `signedIn.run({ id, …prefs }, …)`. The data repo reads
   // the account from there for every query and refuses to run without one, so a route can't
   // reach another person's data even by mistake. "Today" and money formatting read the
@@ -77,7 +85,7 @@ export function createApp(
   const repo = createRepo(db, () => current().id);
   // Shared goals span people: a separate repo whose methods take the viewer's id explicitly and
   // return only totals, names and the viewer's own account.
-  const household = createHouseholdRepo(db);
+  const household = createHouseholdRepo(db, config.CURRENCY);
   const notifier = deps.notifier ?? createNotifier({ db, config, log });
 
   const app = express();
@@ -126,8 +134,23 @@ export function createApp(
   });
 
 
+  // Docker's HEALTHCHECK. Says only "ok" or what kind of problem there is, never any data.
+  const healthCheck = db.prepare('SELECT 1 AS ok');
   app.get('/healthz', (_req, res) => {
-    res.set('Cache-Control', 'no-store').type('text/plain').send('ok');
+    res.set('Cache-Control', 'no-store').type('text/plain');
+    try {
+      healthCheck.get();
+    } catch (err) {
+      log(`error: healthz: database check failed: ${err instanceof Error ? err.message : String(err)}`);
+      res.status(503).send('database unavailable');
+      return;
+    }
+    const problem = deps.backupProblem?.() ?? null;
+    if (problem) {
+      res.status(503).send(problem);
+      return;
+    }
+    res.send('ok');
   });
 
   app.get('/robots.txt', (_req, res) => {
@@ -147,24 +170,29 @@ export function createApp(
     else next();
   });
   app.use(express.urlencoded({ extended: false, limit: '10kb' }));
-  app.use(csrfProtection);
+  app.use(csrfProtection({ secret: config.SESSION_SECRET, cookies, now: deps.now ?? Date.now }));
 
-  app.use(loginRouter({ authRepo, log, failDelayMs: deps.failDelayMs ?? 300 }));
+  app.use(loginRouter({ authRepo, log, failDelayMs: deps.failDelayMs ?? 300, cookies }));
   extra?.(app);
 
 
   app.use(requireLogin(authRepo));
   app.use(requireOwnPassword);
-  app.use(passwordRouter({ authRepo, log, failDelayMs: deps.failDelayMs ?? 300 }));
+  app.use(passwordRouter({ authRepo, log, failDelayMs: deps.failDelayMs ?? 300, cookies }));
   app.use((req, res, next) => {
-    res.locals['signedIn'] = true;
-    const user = res.locals['user'] as { id: number; currency: string | null; timeZone: string | null };
-    const prefs: Prefs = { currency: user.currency ?? config.CURRENCY, timeZone: user.timeZone ?? config.TZ };
-    res.locals['money'] = (cents: number): string => formatCents(cents, prefs.currency);
-    res.locals['symbol'] = currencySymbol(prefs.currency);
+    res.locals.signedIn = true;
+    const user = signedInUser(res);
+    const prefs = prefsFor(user, config);
+    res.locals.money = (cents: number): string => formatCents(cents, prefs.currency);
+    // a shared goal's amounts are in its members' currency (never converted)
+    res.locals.moneyIn = (cents: number, currency: string | null): string => formatCents(cents, currency ?? prefs.currency);
+    res.locals.symbol = currencySymbol(prefs.currency);
+    // app.js compares these with the phone's clock when the app comes back from the background.
+    res.locals.clientToday = todayIn(prefs.timeZone, new Date((deps.now ?? Date.now)()));
+    res.locals.clientZone = prefs.timeZone;
     // This page's own address: where the Add sheet comes back to, and what a page reloads
     // when an entry changes under it.
-    res.locals['here'] = safeBack(req.originalUrl) ?? '/';
+    res.locals.here = safeBack(req.originalUrl) ?? '/';
     signedIn.run({ id: user.id, ...prefs }, next);
   });
   const ctx = makeRouteCtx(config, repo, deps.now ?? Date.now, current);
@@ -191,6 +219,7 @@ export function createApp(
   app.use(entriesRouter(ctx));
   app.use(budgetsRouter(ctx));
   app.use(sharedGoalsRouter(ctx, household));
+  app.use(debtsRouter(ctx, () => savingsLocals(ctx, household))); // /savings/debts/…
   app.use(savingsRouter(ctx, household));
   app.use(recurringRouter(ctx));
   app.use(billsRouter(ctx));
@@ -200,14 +229,14 @@ export function createApp(
   app.use(exportRouter(ctx));
   app.use(categoriesRouter(ctx));
   app.use(moreRouter());
-  app.use(settingsRouter({ authRepo, repo, config, log }));
+  app.use(settingsRouter({ authRepo, repo, config, log, household }));
 
   app.use((_req, res) => {
     res.status(404).render('error', {
       title: 'Not found',
       message: "We couldn't find that page.",
-      csrf: res.locals['csrf'] ?? '',
-      signedIn: Boolean(res.locals['user']),
+      csrf: res.locals.csrf ?? '',
+      signedIn: Boolean(res.locals.user),
     });
   });
 

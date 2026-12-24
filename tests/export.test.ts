@@ -1,19 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { buildCsv, csvFilename, guardFormula, quote } from '../src/csv.js';
-import type { Entry } from '../src/db/repo.js';
+import { buildCsv, csvFilename, csvRowOf, guardFormula, quote, type CsvRow } from '../src/csv.js';
 import { createRepo } from '../src/db/repo.js';
 import { makeApp, signIn } from './helpers.js';
 
-const entry = (over: Partial<Entry> = {}): Entry => ({
-  id: 1, date: '2026-03-14', amountCents: 1250, categoryId: 1, note: '',
-  categoryName: 'Groceries', categoryKind: 'expense', categoryColor: '#5DCAA5', recurringId: null, splitId: null, ...over,
-});
+const entry = (over: Partial<CsvRow> & { categoryName?: string } = {}): CsvRow => {
+  const { categoryName, ...rest } = over;
+  return { date: '2026-03-14', type: 'expense', category: categoryName ?? 'Groceries', amountCents: 1250, note: '', account: '', ...rest };
+};
 
 describe('csv building', () => {
   it('header row, CRLF line ends, plain decimal amount', () => {
-    expect(buildCsv([entry({ note: 'Milk' })])).toBe('date,type,category,amount,note\r\n2026-03-14,expense,Groceries,12.50,Milk\r\n');
-    expect(buildCsv([])).toBe('date,type,category,amount,note\r\n');
+    expect(buildCsv([entry({ note: 'Milk' })])).toBe('date,type,category,amount,note,account\r\n2026-03-14,expense,Groceries,12.50,Milk,\r\n');
+    expect(buildCsv([])).toBe('date,type,category,amount,note,account\r\n');
     expect(buildCsv([entry({ amountCents: 5 })])).toContain(',0.05,');
     expect(buildCsv([entry({ amountCents: 123456789 })])).toContain(',1234567.89,');
   });
@@ -24,7 +23,7 @@ describe('csv building', () => {
     expect(quote('two\nlines')).toBe('"two\nlines"');
     expect(quote('cr\rhere')).toBe('"cr\rhere"');
     expect(quote('plain')).toBe('plain');
-    expect(buildCsv([entry({ note: 'milk, eggs "large"' })])).toContain(',"milk, eggs ""large"""\r\n');
+    expect(buildCsv([entry({ note: 'milk, eggs "large"' })])).toContain(',"milk, eggs ""large""",\r\n');
   });
 
   it.each(['=1+1', '+SUM(A1)', '-2+3', '@cmd', '\tx', '\rx'])('guards formula start %j', (s) => {
@@ -66,9 +65,9 @@ describe('GET /export.csv', () => {
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.headers['content-security-policy']).toBeDefined();
     expect(res.text).toBe(
-      'date,type,category,amount,note\r\n' +
-        "2026-01-15,income,Salary,3200.00,'=evil()\r\n" +
-        '2026-03-02,expense,Groceries,25.00,"b, ""x"""\r\n',
+      'date,type,category,amount,note,account\r\n' +
+        "2026-01-15,income,Salary,3200.00,'=evil(),\r\n" +
+        '2026-03-02,expense,Groceries,25.00,"b, ""x""",\r\n',
     );
   });
 
@@ -76,7 +75,45 @@ describe('GET /export.csv', () => {
     const s = await signIn();
     const res = await s.get('/export.csv?from=2026-02&to=2026-02');
     expect(res.status).toBe(200);
-    expect(res.text).toBe('date,type,category,amount,note\r\n');
+    expect(res.text).toBe('date,type,category,amount,note,account\r\n');
+  });
+
+  it('includes refunds, money added to / taken out of savings, interest and value updates, with their type and account', async () => {
+    const s = await signIn({ TZ: 'UTC' });
+    const repo = createRepo(s.db, s.userId);
+    const groceries = repo.listCategories().find((c) => c.name === 'Groceries')!.id;
+    repo.createEntry({ date: '2026-02-03', amountCents: 4000, categoryId: groceries, note: 'Weekly shop' });
+    repo.createEntry({ date: '2026-02-05', amountCents: 800, categoryId: groceries, note: 'Returned eggs', kind: 'refund' });
+    const sav = repo.createAccount({ name: 'Rainy day', kind: 'savings', openingCents: 0, aprBp: 1200 }, '2026-01-01');
+    const inv = repo.createAccount({ name: '=401k', kind: 'investment', openingCents: 100_000 }, '2026-01-01');
+    if (!sav.ok || !inv.ok) throw new Error('accounts');
+    repo.recordDeposit({ accountId: sav.id, amountCents: 100_000, date: '2026-01-01', note: 'Paycheck' }, '2026-03-02');
+    repo.recordWithdrawal({ accountId: sav.id, amountCents: 2_500, date: '2026-02-10', note: '' }, '2026-03-02');
+    repo.setBalance({ accountId: inv.id, balanceCents: 90_000, date: '2026-02-20' }, '2026-03-02');
+    const csv = (await s.get('/export.csv?from=2026-01&to=2026-02')).text;
+    const lines = csv.trim().split('\r\n');
+    expect(lines[0]).toBe('date,type,category,amount,note,account');
+    expect(lines).toContain('2026-01-01,deposit,,1000.00,Paycheck,Rainy day');
+    expect(lines.some((l) => /^2026-02-01,interest,,\d+\.\d\d,,Rainy day$/.test(l))).toBe(true);
+    expect(lines).toContain('2026-02-03,expense,Groceries,40.00,Weekly shop,');
+    expect(lines).toContain('2026-02-05,refund,Groceries,8.00,Returned eggs,');
+    expect(lines).toContain('2026-02-10,withdrawal,,25.00,,Rainy day');
+    // a value going down is the one signed amount; the account name is formula-guarded
+    expect(lines).toContain("2026-02-20,value update,,-100.00,,'=401k");
+    // the count on the page matches
+    expect((await s.get('/export/summary?from=2026-01&to=2026-02', true)).text).toContain(`${lines.length - 1} entries`);
+  });
+
+  it('a transfer names both accounts and a savings balance fix is an adjustment', () => {
+    expect(csvRowOf({ date: '2026-01-02', kind: 'transfer', amountCents: 500, note: '', categoryName: '', accountName: 'Checking', toAccountName: 'Savings', accountKind: 'checking' }))
+      .toEqual({ date: '2026-01-02', type: 'transfer', category: '', amountCents: 500, note: '', account: 'Checking to Savings' });
+    // a payment "I paid it" (from outside the app's accounts) names only the card
+    expect(csvRowOf({ date: '2026-01-02', kind: 'payment', amountCents: 500, note: '', categoryName: '', accountName: '', toAccountName: 'Visa', accountKind: 'card' }).account)
+      .toBe('Visa');
+    expect(csvRowOf({ date: '2026-01-02', kind: 'payment', amountCents: 500, note: '', categoryName: '', accountName: 'Checking', toAccountName: 'Visa', accountKind: 'card' }).account)
+      .toBe('Checking to Visa');
+    expect(csvRowOf({ date: '2026-01-02', kind: 'adjust', amountCents: 300, note: '', categoryName: '', accountName: 'S', toAccountName: '', accountKind: 'savings' }).type)
+      .toBe('adjustment');
   });
 
   it.each([

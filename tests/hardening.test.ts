@@ -2,7 +2,7 @@ import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { parseAmount } from '../src/money.js';
 import { isDate, isMonth } from '../src/months.js';
-import { cookieOf, loginPage, makeApp, signIn } from './helpers.js';
+import { cookieOf, loginCookieOf, loginPage, makeApp, signIn } from './helpers.js';
 
 describe('out-of-range months and dates', () => {
   it('isMonth / isDate reject years outside 1970–2100', () => {
@@ -64,14 +64,15 @@ describe('error handling', () => {
 });
 
 describe('sessions from strangers', () => {
-  it('a session made by just opening the login page is short-lived', async () => {
-    const { app } = makeApp();
+  it('just opening the login page makes no session, only a short-lived signed token cookie', async () => {
+    const { app, db } = makeApp();
     const { res } = await loginPage(app);
-    const cookie = cookieOf(res) ?? '';
-    const expires = /Expires=([^;]+)/.exec(cookie)?.[1];
+    expect(cookieOf(res)).toBeUndefined();
+    const expires = /Expires=([^;]+)/.exec(loginCookieOf(res) ?? '')?.[1];
     expect(expires).toBeDefined();
     const ms = new Date(expires as string).getTime() - Date.now();
     expect(ms).toBeLessThanOrEqual(2 * 60 * 60 * 1000 + 5000);
+    expect(db.prepare('SELECT count(*) AS n FROM sessions').get()).toEqual({ n: 0 });
   });
 
   it('signing in still gives the full 30-day session', async () => {

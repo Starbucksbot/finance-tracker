@@ -199,7 +199,7 @@ describe('GET /bills', () => {
     expect(more).toContain('<strong>Bills calendar</strong>');
     expect(more).not.toContain('Bills &amp; repeats');
     rule(h.myRepo);
-    expect((await h.me.get('/recurring')).text).toContain('href="/bills"');
+    expect((await h.me.get('/recurring')).text).toContain('href="/bills?from=recurring"');
     const res = await request(h.app).get('/bills');
     expect(res.status).toBe(302);
     expect(res.headers['location']).toBe('/login');
@@ -215,7 +215,7 @@ describe('Home "Coming up"', () => {
     rule(h.myRepo, { categoryId: cat(h.myRepo, 'Utilities'), amountCents: 5_000, cadence: 'monthly', day: 29, nextDate: '2026-12-29' }); // Tue 29: day 8, out
     rule(h.myRepo, { categoryId: cat(h.myRepo, 'Health'), amountCents: 2_000, cadence: 'monthly', day: 28, nextDate: '2026-12-28' }); // Mon 28
     const html = (await h.me.get('/')).text;
-    expect(html).toContain('<a class="coming-up" href="/bills">');
+    expect(html).toContain('<a class="coming-up" href="/bills?from=home">');
     const items = [...html.matchAll(/<span class="cu-item">([^<]+)<\/span>/g)].map((m) => m[1]);
     expect(items).toEqual(['Transport $10.00 · Tomorrow', 'Rent $1,400.00 · Fri', 'Health $20.00 · Mon']);
     expect(html).toContain('+1 more');

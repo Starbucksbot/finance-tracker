@@ -183,15 +183,36 @@ describe('repeating rules in the repo', () => {
     me.postRecurring('2026-02-10');
     expect(posted(db, id).map((e) => [e.date, e.kind])).toEqual([['2026-01-05', 'deposit'], ['2026-02-05', 'deposit']]);
     expect(me.getAccount(acc.id, '2026-02-10')!.balanceCents).toBe(40_000);
-    // Hidden account: the deposit is refused → skipped, logged, and the rule moves on.
+    // Hiding the account pauses the rule (it shows as paused, nothing is skipped silently).
     me.setAccountArchived(acc.id, true);
+    expect(me.getRecurring(id)).toMatchObject({ paused: true, accountArchived: true, nextDate: '2026-03-05' });
+    const logs: string[] = [];
+    expect(runRecurring(me, '2026-03-10', (m) => logs.push(m))).toEqual({ posted: 0, skipped: [] });
+    // it can't resume while the account is hidden …
+    expect(me.setPaused(id, false, '2026-03-10')).toBe(false);
+    expect(me.getRecurring(id)!.paused).toBe(true);
+    // … and does once it's shown again (from the next date on, like any resume)
+    me.setAccountArchived(acc.id, false);
+    expect(me.getRecurring(id)!.paused).toBe(true); // showing it doesn't resume by itself
+    expect(me.setPaused(id, false, '2026-03-10')).toBe(true);
+    expect(me.getRecurring(id)).toMatchObject({ paused: false, nextDate: '2026-04-05' });
+  });
+
+  it('a deposit refused while posting pauses the rule at that date instead of dropping it', () => {
+    const { db, me } = setup();
+    const acc = me.createAccount({ name: 'Rainy day', kind: 'savings', openingCents: 0 }, '2026-01-01');
+    if (!acc.ok) throw new Error('acct');
+    const id = rule(me, { kind: 'deposit', categoryId: null, accountId: acc.id, amountCents: 20_000, note: 'Save', day: 5, nextDate: '2026-01-05' });
+    // hidden behind the rule's back (an older version, or the SQL directly): the post is refused
+    db.prepare('UPDATE accounts SET archived = 1 WHERE id = ?').run(acc.id);
     const logs: string[] = [];
     const r = runRecurring(me, '2026-03-10', (m) => logs.push(m));
     expect(r.posted).toBe(0);
-    expect(r.skipped).toEqual([{ ruleId: id, date: '2026-03-05', error: 'not_found' }]);
-    expect(logs[0]).toContain(`skipped rule ${id} on 2026-03-05`);
-    expect(me.getRecurring(id)!.nextDate).toBe('2026-04-05');
-    expect(runRecurring(me, '2026-03-10', (m) => logs.push(m)).skipped).toEqual([]); // not retried
+    expect(r.skipped).toEqual([{ ruleId: id, date: '2026-01-05', error: 'not_found' }]);
+    expect(logs[0]).toContain(`skipped rule ${id} on 2026-01-05`);
+    expect(me.getRecurring(id)).toMatchObject({ paused: true, nextDate: '2026-01-05', accountArchived: true });
+    expect(runRecurring(me, '2026-03-10', (m) => logs.push(m))).toEqual({ posted: 0, skipped: [] }); // paused, not retried
+    expect(posted(db, id)).toEqual([]);
   });
 
   it('runRecurring never throws', () => {

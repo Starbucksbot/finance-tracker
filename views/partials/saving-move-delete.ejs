@@ -1,0 +1,10 @@
+<div class="sheet-head">
+  <h2><%= title %></h2>
+  <a class="icon-btn" href="/savings" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<p class="note"><%= m.kind === 'deposit' ? 'Added to' : 'Taken out of' %> <%= a.name %>: <strong><%= money(m.amountCents) %></strong> on <%= m.date %><%= m.note ? ' · ' + m.note : '' %>. This can't be undone.</p>
+<form method="post" action="/savings/moves/<%= m.id %>/delete" class="sheet-form">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <button type="submit" class="btn btn-danger">Delete</button>
+</form>
+<a class="btn btn-secondary sheet-link" href="/savings/moves/<%= m.id %>/edit">Keep it</a>

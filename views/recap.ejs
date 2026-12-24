@@ -14,7 +14,9 @@
   <div class="cards">
     <div class="card"><small>Income</small><strong class="inc"><%= money(totals.incomeCents) %></strong></div>
     <div class="card"><small>Spent</small><strong><%= money(totals.spentCents) %></strong></div>
-    <div class="card"><small>Saved</small><strong class="<%= savedCents < 0 ? 'neg' : 'inc' %>"><%= savedCents < 0 ? '−' + money(-savedCents) : money(savedCents) %></strong></div>
+    <% const leftOver = totals.incomeCents - totals.spentCents; %>
+    <div class="card wide"><small>Left over</small><strong class="<%= leftOver < 0 ? 'neg' : 'inc' %>"><%= leftOver > 0 ? '+' : '' %><%= money(leftOver) %></strong></div>
+    <div class="card"><small>Put into savings</small><strong class="<%= savedCents < 0 ? 'neg' : 'inc' %>"><%= savedCents < 0 ? '−' + money(-savedCents) : money(savedCents) %></strong></div>
     <div class="card"><small>Savings rate</small><strong><%= savingsRatePct === null ? '—' : savingsRatePct + '%' %></strong></div>
   </div>
 

@@ -151,7 +151,7 @@ describe('notifier: budget alerts', () => {
     r.setBudget(rent, '2026-12', 100_000);
     r.createEntry({ date: '2026-12-01', amountCents: 120_000, categoryId: rent, note: '' });
     expect((await t.tickAt('2026-12-22T15:25:00Z')).map((s) => s.payload.body)).toEqual(["Rent is at 120% of this month's budget."]);
-    r.deleteEntry(r.listEntries('2026-12').find((e) => e.amountCents === 120_000)!.id);
+    r.deleteEntryForUndo(r.listEntries('2026-12').find((e) => e.amountCents === 120_000)!.id);
     r.createEntry({ date: '2026-12-01', amountCents: 90_000, categoryId: rent, note: '' });
     expect(await t.tickAt('2026-12-22T15:30:00Z')).toEqual([]);
 
@@ -255,6 +255,12 @@ describe('notifier: recap, badges, repeating entries', () => {
     const shared = hh.create(ann, { name: 'Roof', targetCents: 400_000, byMonth: null }, aSav.id);
     if (!shared.ok) throw new Error('shared');
     expect(hh.join(ben, shared.id, bSav.id)).toBe('ok');
+    // a third person (nothing saved, no device): with only two in it, the total (and so any
+    // milestone) would be hidden from both
+    const cy = t.mk('cy');
+    const cSav = createRepo(t.db, cy).createAccount({ name: 'Cy HYSA', kind: 'savings', openingCents: 0 }, '2026-12-01');
+    if (!cSav.ok) throw new Error('account');
+    expect(hh.join(cy, shared.id, cSav.id)).toBe('ok');
 
     a.recordDeposit({ accountId: aSav.id, amountCents: 60_000, date: '2026-12-22' }, '2026-12-22');
     const first = await t.tickAt('2026-12-22T15:00:00Z');

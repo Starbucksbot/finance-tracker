@@ -1,0 +1,82 @@
+<div class="sheet-head">
+  <h2><%= title %></h2>
+  <a class="icon-btn" href="<%= account ? '/savings/debts/' + account.id : '/savings' %>" data-close-sheet aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+</div>
+<form method="post" action="<%= action %>" hx-post="<%= action %>" hx-target="#savings-view" hx-swap="outerHTML" class="sheet-form debt-form">
+  <input type="hidden" name="_csrf" value="<%= csrf %>">
+  <% if (errors.form) { %><p class="msg msg-error" role="alert"><%= errors.form %></p><% } %>
+
+  <% if (!account) { %>
+    <fieldset class="seg">
+      <legend class="sr-only">Type</legend>
+      <label><input type="radio" name="kind" value="card"<%= values.kind !== 'loan' ? ' checked' : '' %>><span>Credit card</span></label>
+      <label><input type="radio" name="kind" value="loan"<%= values.kind === 'loan' ? ' checked' : '' %>><span>Loan</span></label>
+    </fieldset>
+    <% if (errors.kind) { %><p class="msg msg-error" role="alert"><%= errors.kind %></p><% } %>
+  <% } %>
+
+  <label class="lab" for="debt-name">Name</label>
+  <input id="debt-name" class="field<%= errors.name ? ' has-error' : '' %>" name="name" maxlength="40" autocomplete="off"
+         placeholder="<%= values.kind === 'loan' ? 'Car loan' : 'Visa' %>" value="<%= values.name %>" required>
+  <% if (errors.name) { %><p class="msg msg-error" role="alert"><%= errors.name %></p><% } %>
+
+  <label class="lab" for="debt-owed">How much do you owe now?</label>
+  <div class="money-field<%= errors.owed ? ' has-error' : '' %>">
+    <span aria-hidden="true"><%= symbol %></span>
+    <input id="debt-owed" name="owed" inputmode="decimal" autocomplete="off" placeholder="0.00" value="<%= values.owed %>" required>
+  </div>
+  <% if (errors.owed) { %><p class="msg msg-error" role="alert"><%= errors.owed %></p><% } %>
+  <% if (account) { %><p class="hint">Changing it records a balance fix for today; your payments stay as they are.</p><% } %>
+
+  <label class="lab" for="debt-rate">Interest rate per year (optional)</label>
+  <div class="money-field<%= errors.rate ? ' has-error' : '' %>">
+    <input id="debt-rate" name="rate" inputmode="decimal" autocomplete="off" placeholder="<%= values.kind === 'loan' ? '6.40' : '24.99' %>" value="<%= values.rate %>">
+    <span aria-hidden="true">%</span>
+  </div>
+  <% if (errors.rate) { %><p class="msg msg-error" role="alert"><%= errors.rate %></p><% } %>
+  <% if (!account) { %>
+    <p class="hint">Shown as APR on your statement. A loan's interest is added by itself on the 1st of each month. A card only charges interest when you don't pay in full, so you enter it from the statement.</p>
+  <% } else if (account.kind === 'loan') { %>
+    <p class="hint">Shown as APR on your statement. Interest is added by itself on the 1st of each month; a new rate counts from the next 1st.</p>
+  <% } else { %>
+    <p class="hint">Shown as APR on your statement. Used to work out when it's paid off; enter the interest you're charged from the statement.</p>
+  <% } %>
+
+  <label class="lab" for="debt-min">Minimum payment (optional)</label>
+  <div class="money-field<%= errors.minimum ? ' has-error' : '' %>">
+    <span aria-hidden="true"><%= symbol %></span>
+    <input id="debt-min" name="minimum" inputmode="decimal" autocomplete="off" placeholder="35.00" value="<%= values.minimum %>">
+  </div>
+  <% if (errors.minimum) { %><p class="msg msg-error" role="alert"><%= errors.minimum %></p><% } %>
+
+  <label class="lab" for="debt-plan">What you plan to pay each month (optional)</label>
+  <div class="money-field<%= errors.plan ? ' has-error' : '' %>">
+    <span aria-hidden="true"><%= symbol %></span>
+    <input id="debt-plan" name="plan" inputmode="decimal" autocomplete="off" placeholder="200.00" value="<%= values.plan %>">
+  </div>
+  <% if (errors.plan) { %><p class="msg msg-error" role="alert"><%= errors.plan %></p><% } %>
+  <p class="hint">Used to work out when it's paid off (the minimum if you leave it empty).</p>
+
+  <label class="lab" for="debt-due">Payment due on day (optional)</label>
+  <select id="debt-due" class="field<%= errors.dueDay ? ' has-error' : '' %>" name="dueDay">
+    <option value="">No due day</option>
+    <% for (let d = 1; d <= 28; d++) { %>
+      <option value="<%= d %>"<%= String(d) === values.dueDay ? ' selected' : '' %>>The <%= ordinalOf(d) %> of each month</option>
+    <% } %>
+  </select>
+  <% if (errors.dueDay) { %><p class="msg msg-error" role="alert"><%= errors.dueDay %></p><% } %>
+  <p class="hint">The payment shows on the Bills calendar and under "Coming up" on Home.</p>
+
+  <p class="lab">Colour</p>
+  <div class="swatches" role="radiogroup" aria-label="Colour">
+    <% palette.forEach(function (hex, i) { %>
+      <label class="swatch-pick pc-<%= i %>">
+        <input type="radio" name="color" value="<%= hex %>"<%= String(values.color).toLowerCase() === hex.toLowerCase() ? ' checked' : '' %> aria-label="Colour <%= i + 1 %>">
+        <span></span>
+      </label>
+    <% }); %>
+  </div>
+  <% if (errors.color) { %><p class="msg msg-error" role="alert"><%= errors.color %></p><% } %>
+
+  <button type="submit" class="btn btn-primary">Save</button>
+</form>

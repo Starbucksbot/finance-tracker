@@ -12,7 +12,7 @@
       <% }); %>
     </select>
     <% if (errors.accountId) { %><p class="msg msg-error" role="alert"><%= errors.accountId %></p><% } %>
-    <p class="hint">Everyone signed in to this app sees the goal's total, not only the people in it. While you're the only one in it, that total is your account's balance: only you see it until a second person joins. With two people in it, each can work out the other's share.</p>
+    <p class="hint">Everyone signed in to this app sees the goal's progress, never anyone's account. While you're the only one in it, only you see the total. With two people in it, the total stays hidden (it would show the other person's balance); it shows once three or more are in.<% if (g.currency) { %> Everyone in it uses <%= g.currency %>: you can join only with the same currency.<% } %></p>
     <button type="submit" class="btn btn-primary"><%= g.mine ? 'Save' : 'Join' %></button>
   </form>
 <% } else { %>

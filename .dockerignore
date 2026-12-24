@@ -9,3 +9,6 @@ tests
 Dockerfile
 docker-compose.yml
 .dockerignore
+.claude
+prototypes
+scripts
