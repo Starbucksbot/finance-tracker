@@ -12,6 +12,7 @@ import { COLOR_RE, PALETTE, paletteClass } from '../palette.js';
 import { dueState } from '../plan.js';
 import { isHtmx, notFound, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
 import { body, errorsFrom as fieldErrors, moneyField, optionalMoneyField, rateField, str, type FieldErrors } from './form.js';
+import { sendHomeSaved } from './overview.js';
 
 const MSG = {
   kind: 'Choose Card or Loan.',
@@ -46,23 +47,24 @@ const dueDayField = z.string().transform((s, ctx) => {
   return Number(s);
 });
 
-const debtSchema = z.object({
+// `currency`: the person's own (a lone "1,234" is refused in euros).
+const debtSchema = (currency: string) => z.object({
   kind: z.enum(['card', 'loan']),
   name: z.string().trim().min(1).max(40),
-  owed: moneyField(parseBalance),
+  owed: moneyField((s) => parseBalance(s, currency)),
   rate: rateField,
-  minimum: optionalMoneyField(parseAmount),
-  plan: optionalMoneyField(parseAmount),
+  minimum: optionalMoneyField((s) => parseAmount(s, currency)),
+  plan: optionalMoneyField((s) => parseAmount(s, currency)),
   dueDay: dueDayField,
   color: z.string().regex(COLOR_RE).refine((c) => PALETTE.some((p) => p.toLowerCase() === c.toLowerCase())),
 });
-const paySchema = z.object({
-  amount: moneyField(parseAmount),
+const paySchema = (currency: string) => z.object({
+  amount: moneyField((s) => parseAmount(s, currency)),
   date: z.string().refine(isDate),
   from: z.string().regex(/^(|\d{1,15})$/),
   note: z.string().trim().max(200),
 });
-const interestSchema = z.object({ amount: moneyField(parseAmount), date: z.string().refine(isDate), note: z.string().trim().max(200) });
+const interestSchema = (currency: string) => z.object({ amount: moneyField((s) => parseAmount(s, currency)), date: z.string().refine(isDate), note: z.string().trim().max(200) });
 const goalSchema = z.object({ name: z.string().trim().max(40), byMonth: z.string().refine((s) => s === '' || isMonth(s)) });
 
 const errorsFrom = (issues: Array<{ path: PropertyKey[] }>, rename: Record<string, keyof typeof MSG> = {}): Errors =>
@@ -205,8 +207,8 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
 
   /**
    * A card's sheet opened from Home (?from=home, on its links and form actions) has no Money view
-   * under it to swap: its saves close the sheet and Home reloads its own numbers (entriesChanged,
-   * views/partials/refresh.ejs); a plain browser goes back to Home.
+   * under it to swap: its saves close the sheet and send Home's view back with the toast, in the
+   * same response (sendHomeSaved); a plain browser goes back to Home.
    */
   const fromHome = (req: Request): boolean => req.query['from'] === 'home';
   router.use(['/savings/debts', '/savings/debt-entries'], (req, res, next) => {
@@ -214,12 +216,18 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
     next();
   });
 
-  const done = (req: Request, res: Response): void => {
-    if (!fromHome(req)) return sheetDone(req, res, { view: 'savings-view', locals: viewLocals(), url: '/savings' });
+  /**
+   * After a save: the sheet closes and a toast (in the app only, never a push) says what
+   * happened, over the Money view or Home, whichever the sheet was opened from.
+   */
+  const done = (req: Request, res: Response, message: string): void => {
+    const toast = { message };
+    if (!fromHome(req)) return sheetDone(req, res, { view: 'savings-saved', locals: { ...viewLocals(), toast }, url: '/savings' });
     if (!isHtmx(req)) return res.redirect(303, '/');
-    res.set({ 'HX-Trigger': JSON.stringify({ entriesChanged: true, closeSheet: true }), 'HX-Reswap': 'none' });
-    res.status(200).send('');
+    sendHomeSaved(ctx, res, ctx.thisMonth(), toast);
   };
+  /** What's owed on it now, for the toast after a payment. */
+  const owedNow = (id: number): number => Math.max(0, repo.getAccount(id, ctx.today())?.balanceCents ?? 0);
 
   /** This person's card or loan from :id (any, or only an open one), or a 404. */
   const debtOr404 = (req: Request, res: Response, open = false): MoneyAccount | undefined => {
@@ -272,14 +280,14 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
 
   router.post('/savings/debts', (req, res) => {
     const values = readForm(body(req), str(body(req)['kind']));
-    const p = debtSchema.safeParse(values);
+    const p = debtSchema(ctx.prefs().currency).safeParse(values);
     if (!p.success) return sheetFail(req, res, 'debt-form', form(values, errorsFrom(p.error.issues)));
     const d = p.data;
     const r = repo.createAccount({
       kind: d.kind, name: d.name, openingCents: d.owed, aprBp: d.rate, minCents: d.minimum, planCents: d.plan, dueDay: d.dueDay, color: d.color,
     }, ctx.today());
     if (!r.ok) return sheetFail(req, res, 'debt-form', form(values, r.error === 'duplicate' ? { name: MSG.duplicate } : { form: MSG.owed }));
-    done(req, res);
+    done(req, res, `Added · ${d.name}`);
   });
 
   router.get('/savings/debts/:id/edit', (req, res) => {
@@ -305,7 +313,7 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
     const a = debtOr404(req, res, true); // also adds any loan interest due at the old rate
     if (!a) return;
     const values = readForm(body(req), a.kind);
-    const p = debtSchema.safeParse(values);
+    const p = debtSchema(ctx.prefs().currency).safeParse(values);
     if (!p.success) return sheetFail(req, res, 'debt-form', form(values, errorsFrom(p.error.issues), a));
     const d = p.data;
     const r = repo.updateAccount(a.id, { name: d.name, aprBp: d.rate, minCents: d.minimum, planCents: d.plan, dueDay: d.dueDay, color: d.color });
@@ -314,21 +322,21 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
       const fix = repo.setBalance({ accountId: a.id, balanceCents: d.owed, date: ctx.today(), note: '' }, ctx.today());
       if (!fix.ok && fix.error !== 'no_change') return sheetFail(req, res, 'debt-form', form(values, { owed: MSG.owed }, a));
     }
-    done(req, res);
+    done(req, res, `Saved · ${d.name}`);
   });
 
   router.post('/savings/debts/:id/archive', (req, res) => {
     const a = debtOr404(req, res);
     if (!a) return;
     repo.setAccountArchived(a.id, true);
-    done(req, res);
+    done(req, res, `Hidden · ${a.name}`);
   });
 
   router.post('/savings/debts/:id/restore', (req, res) => {
     const a = debtOr404(req, res);
     if (!a) return;
     repo.setAccountArchived(a.id, false);
-    done(req, res);
+    done(req, res, `Shown again · ${a.name}`);
   });
 
   /** Only one with nothing recorded on it can be deleted (it asks first); otherwise hide it. */
@@ -341,8 +349,9 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
   router.post('/savings/debts/:id/delete', (req, res) => {
     const a = debtOr404(req, res);
     if (!a) return;
-    if (repo.deleteAccount(a.id) === 'has_entries') repo.setAccountArchived(a.id, true);
-    done(req, res);
+    const hidden = repo.deleteAccount(a.id) === 'has_entries';
+    if (hidden) repo.setAccountArchived(a.id, true);
+    done(req, res, `${hidden ? 'Hidden' : 'Deleted'} · ${a.name}`);
   });
 
   // ---------- the card's / loan's own sheet ----------
@@ -396,7 +405,7 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
     if (!a) return;
     const b = body(req);
     const values = { amount: str(b['amount']), date: str(b['date']), from: str(b['from']), note: str(b['note']) };
-    const p = paySchema.safeParse(values);
+    const p = paySchema(ctx.prefs().currency).safeParse(values);
     if (!p.success) return sheetFail(req, res, 'debt-pay-form', payForm(a, values, errorsFrom(p.error.issues)));
     const fromId = p.data.from === '' ? null : Number(p.data.from);
     if (fromId !== null && !sources().some((s) => s.id === fromId)) {
@@ -404,7 +413,8 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
     }
     const r = repo.recordPayment({ fromId, toId: a.id, amountCents: p.data.amount, date: p.data.date, note: p.data.note }, ctx.today());
     if (!r.ok) return sheetFail(req, res, 'debt-pay-form', payForm(a, values, moveErrors(r.error)));
-    done(req, res);
+    const owed = owedNow(a.id);
+    done(req, res, `Paid ${ctx.money(p.data.amount)} to ${a.name} · ${owed > 0 ? `${ctx.money(owed)} still owed` : 'paid off'}`);
   });
 
   // ---------- card interest from the statement ----------
@@ -438,11 +448,11 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
     if (!a) return;
     const b = body(req);
     const values = { amount: str(b['amount']), date: str(b['date']), note: str(b['note']) };
-    const p = interestSchema.safeParse(values);
+    const p = interestSchema(ctx.prefs().currency).safeParse(values);
     if (!p.success) return sheetFail(req, res, 'debt-interest-form', interestForm(a, values, errorsFrom(p.error.issues)));
     const r = repo.recordCardInterest({ accountId: a.id, amountCents: p.data.amount, date: p.data.date, note: p.data.note });
     if (!r.ok) return sheetFail(req, res, 'debt-interest-form', interestForm(a, values, moveErrors(r.error)));
-    done(req, res);
+    done(req, res, `Interest added · ${a.name}`);
   });
 
   // ---------- a payment or statement interest entered by mistake ----------
@@ -469,7 +479,7 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
     const e = debtEntryOr404(req, res);
     if (!e) return;
     repo.deleteDebtEntry(e.id, ctx.today());
-    done(req, res);
+    done(req, res, e.kind === 'payment' ? 'Payment deleted' : 'Interest deleted');
   });
 
   // ---------- payoff goal ----------
@@ -508,7 +518,7 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
       const errors = r.error === 'nothing_owed' ? { form: 'Nothing is owed on it, so there is nothing to pay off.' } : { byMonth: MSG.byMonth };
       return sheetFail(req, res, 'debt-goal-form', goalForm(a, values, errors, g));
     }
-    done(req, res);
+    done(req, res, `Goal saved · ${a.name}`);
   });
 
   /** Deleting a payoff goal asks first (there's no undo). */
@@ -536,7 +546,7 @@ export function debtsRouter(ctx: RouteCtx, viewLocals: () => Record<string, unkn
     const g = goalOf(a.id);
     if (!g) return notFound(res, 'goal');
     repo.deleteGoal(g.id);
-    done(req, res);
+    done(req, res, `Goal deleted · ${a.name}`);
   });
 
   return router;

@@ -49,7 +49,13 @@
     else e.preventDefault();
   }, true);
   document.addEventListener('close', (e) => {
-    if (e.target === sheet()) sheetDirty = false;
+    if (e.target !== sheet()) return;
+    sheetDirty = false;
+    // Closed while its content was still on its way (Back, the close button): drop the answer.
+    if (loading && !loading.closed) {
+      loading.closed = true;
+      loading.xhr?.abort?.();
+    }
   }, true);
 
   // A tap closes the sheet only when it both starts and ends on the dimmed backdrop: the sheet's
@@ -96,11 +102,83 @@
     // A save that answers "swap nothing" (HX-Reswap: none, e.g. a card paid from Home) closes
     // the sheet through its HX-Trigger, which runs first: don't open it again here.
     if (e.detail.xhr?.getResponseHeader?.('HX-Reswap') === 'none') return;
-    const wasOpen = sheet()?.open;
+    // The sheet already shows its "Loading…" placeholder: that counts as a fresh sheet.
+    const fresh = Boolean(loading) && loading.xhr === e.detail.xhr;
+    if (fresh) loading = null;
+    const wasOpen = sheet()?.open && !fresh;
     if (!wasOpen || (e.detail.xhr?.status || 200) < 400) sheetDirty = false; // "Save & add another"
     openSheet();
-    if (wasOpen) e.detail.target.querySelector('[autofocus]')?.focus();
+    // showModal() focuses a fresh sheet itself; the placeholder's close button is gone now.
+    if (fresh) (e.detail.target.querySelector('[autofocus]') || e.detail.target.querySelector('[data-close-sheet]'))?.focus();
+    else if (wasOpen) e.detail.target.querySelector('[autofocus]')?.focus();
   });
+
+  // ---- the sheet opens on the tap ----
+
+  // A tap on Add or a row fetches the sheet's content (a GET into #sheet-body). The sheet opens
+  // at once with a placeholder (the trigger's data-sheet-title, else "Loading…") that the answer
+  // replaces. If no answer is swapped in (offline, an error, "swap nothing") it closes again;
+  // if the person closes it first, the answer is dropped. Nothing can be typed in it.
+  let loading = null; // { xhr, closed }
+  let opener = null; // hx-get of what opened the sheet, to put focus back on after Home is swapped
+  const intoSheet = (d) => {
+    const t = d?.target ?? d?.requestConfig?.target;
+    return t instanceof Element && t.id === 'sheet-body' && !changes(d?.requestConfig?.verb);
+  };
+  function showLoading(d) {
+    const dlg = sheet();
+    const body = document.getElementById('sheet-body');
+    if (!dlg || !body || dlg.open) return;
+    const from = d.elt instanceof Element ? d.elt : null;
+    const title = from?.closest('[data-sheet-title]')?.getAttribute('data-sheet-title') || '';
+    const box = document.createElement('div');
+    box.className = 'sheet-loading';
+    box.setAttribute('aria-busy', 'true');
+    const head = document.createElement('div');
+    head.className = 'sheet-head';
+    const h = document.createElement('h2');
+    h.textContent = title || 'Loading…';
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'icon-btn sheet-x';
+    x.setAttribute('data-close-sheet', '');
+    x.setAttribute('aria-label', 'Close');
+    head.append(h, x);
+    box.append(head);
+    if (title) {
+      const p = document.createElement('p');
+      p.className = 'sr-only';
+      p.textContent = 'Loading…';
+      box.append(p);
+    }
+    for (const w of ['skel-a', 'skel-b', 'skel-c']) {
+      const bar = document.createElement('span');
+      bar.className = `skel ${w}`;
+      bar.setAttribute('aria-hidden', 'true');
+      box.append(bar);
+    }
+    body.replaceChildren(box);
+    sheetDirty = false;
+    loading = { xhr: d.xhr, closed: false };
+    opener = from?.getAttribute('hx-get') || null;
+    openSheet();
+  }
+  /** No answer was swapped in for the placeholder: close the sheet and empty it. */
+  function endLoading(xhr) {
+    if (!loading || loading.xhr !== xhr) return;
+    loading = null;
+    closeSheet(true);
+    const body = document.getElementById('sheet-body');
+    if (body && !sheet()?.open) body.innerHTML = '';
+  }
+  // Opened from Home and saved, Home's view is swapped and the row that opened the sheet with
+  // it: put focus on the same row in the new view instead of leaving it on <body>.
+  function refocusOpener() {
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (!opener || !lost || sheet()?.open) return;
+    const again = document.querySelector(`[hx-get="${CSS.escape(opener)}"]`);
+    if (again instanceof HTMLElement) again.focus();
+  }
 
   // Server says the save worked (HX-Trigger: closeSheet). The sheet's content is cleared a
   // moment later: other events from the same response still bubble up from the form in it.
@@ -121,7 +199,9 @@
     if (undo instanceof HTMLElement && lost) undo.focus();
   }
   document.addEventListener('htmx:afterSettle', () => {
-    if (!sheet()?.open) focusUndo();
+    if (sheet()?.open) return;
+    focusUndo();
+    refocusOpener();
   });
 
   // The toast (Undo) waits while a finger is on it; :focus-within covers keyboards and TalkBack.
@@ -271,6 +351,7 @@
       return;
     }
     for (const old of sheet()?.querySelectorAll('.req-error') || []) old.remove();
+    if (intoSheet(e.detail)) showLoading(e.detail);
     const owner = ownerOf(elt);
     const verb = e.detail?.requestConfig?.verb;
     if (owner && changes(verb)) {
@@ -280,6 +361,8 @@
   });
 
   document.addEventListener('htmx:afterRequest', (e) => {
+    // htmx swaps before this event: a placeholder still waiting got no content (error, offline, 204)
+    if (loading && loading.xhr === e.detail?.xhr) endLoading(e.detail.xhr);
     const owner = e.detail?.xhr ? busyByXhr.get(e.detail.xhr) : null;
     if (owner) setBusy(owner, false);
     // a page form that saved: what was typed in it is saved, so resume may refresh again
@@ -302,6 +385,10 @@
   // error page (page expired, not found, server error) is never swapped in: its words are shown.
   document.addEventListener('htmx:beforeSwap', (e) => {
     const d = e.detail;
+    if (loading?.closed && loading.xhr === d?.xhr) {
+      d.shouldSwap = false; // the sheet was closed before it came: don't open it again
+      return;
+    }
     const status = d?.xhr?.status || 0;
     if (status < 400) return;
     const text = typeof d.serverResponse === 'string' ? d.serverResponse : '';
@@ -483,7 +570,7 @@
   function syncPayChips(form) {
     const amount = payAmountOf(form);
     if (!amount) return;
-    const typed = lib.amountCents(amount.value);
+    const typed = lib.amountCents(amount.value, undefined, undefined, document.body?.dataset?.currency);
     for (const btn of form.querySelectorAll('[data-pay-fill]')) {
       btn.classList.toggle('on', typed !== null && typed === Number(btn.getAttribute('data-pay-cents')));
     }
@@ -520,7 +607,7 @@
   // ---- entry form: split across categories ----
 
   /** What was typed → cents, by the server's own rule (lib.js), or null. */
-  const cents = (text) => lib.amountCents(text);
+  const cents = (text) => lib.amountCents(text, undefined, undefined, document.body?.dataset?.currency);
 
   function splitOn(form, on) {
     const box = form.querySelector('[data-split]');

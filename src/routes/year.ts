@@ -23,7 +23,7 @@ export function yearRouter(ctx: RouteCtx): Router {
     const first = `${year}-01-01`;
     const yearEnd = `${year}-12-31`;
     const until = yearEnd < today ? yearEnd : today;
-    repo.checkBadges(today);
+    repo.settleChallenges(today); // a week just over: its win shows in the badges and the count
     const math = yearMath(repo.yearMonths(year));
     const top = repo.spendingByCategoryBetween(first, yearEnd, 5);
     const topMax = Math.max(1, ...top.map((t) => t.cents));

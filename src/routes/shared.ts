@@ -25,17 +25,17 @@ const MSG = {
 
 type Errors = FieldErrors;
 
-const target = z.string().transform((s, c) => {
-  const v = parseBalance(s);
+const target = (currency: string) => z.string().transform((s, c) => {
+  const v = parseBalance(s, currency);
   if (v === null || v <= 0) {
     c.addIssue({ code: 'custom', message: 'bad amount' });
     return z.NEVER;
   }
   return v;
 });
-const goalSchema = z.object({
+const goalSchema = (currency: string) => z.object({
   name: z.string().trim().min(1).max(60),
-  target,
+  target: target(currency),
   byMonth: z.string().refine((s) => s === '' || isMonth(s)),
 });
 /** '' = don't join yet (create form only). */
@@ -104,7 +104,7 @@ export function sharedGoalsRouter(ctx: RouteCtx, household: HouseholdRepo): Rout
   router.post('/savings/shared', (req, res) => {
     const b = body(req);
     const values = { name: str(b['name']), target: str(b['target']), byMonth: str(b['byMonth']), accountId: str(b['accountId']) };
-    const p = goalSchema.extend({ accountId: accountField }).safeParse(values);
+    const p = goalSchema(ctx.prefs().currency).extend({ accountId: accountField }).safeParse(values);
     if (!p.success) return sheetFail(req, res, 'shared-goal-form', goalForm(values, errorsFrom(p.error.issues)));
     const r = household.create(
       ctx.userId(),
@@ -166,7 +166,7 @@ export function sharedGoalsRouter(ctx: RouteCtx, household: HouseholdRepo): Rout
     if (!g) return;
     const b = body(req);
     const values = { name: str(b['name']), target: str(b['target']), byMonth: str(b['byMonth']), accountId: '' };
-    const p = goalSchema.safeParse(values);
+    const p = goalSchema(ctx.prefs().currency).safeParse(values);
     if (!p.success) return sheetFail(req, res, 'shared-goal-form', goalForm(values, errorsFrom(p.error.issues), g));
     const r = household.update(ctx.userId(), g.id, { name: p.data.name, targetCents: p.data.target, byMonth: p.data.byMonth || null });
     if (r === 'not_found') return notFound(res, 'shared goal');

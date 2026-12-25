@@ -22,13 +22,16 @@ import {
   matchRule,
   merchantKey,
   MAX_IMPORT_CHARS,
+  MAX_IMPORT_LABEL,
   MAX_IMPORT_ROWS,
+  parseImport,
   rowHash,
   type Analysis,
   type ColumnInfo,
   type ColumnMapping,
   type DateOrder,
   type ImportRow,
+  type ParsedCsv,
   type SpendingSign,
 } from '../csvimport.js';
 import type { Category, ImportBatch, ImportEdit, ImportFlag, ImportRowRecord, Kind, LearnedRule, Repo } from '../db/repo.js';
@@ -104,14 +107,20 @@ interface Choices {
  * Read the file. A chosen date order applies only when the file doesn't settle it, and a chosen
  * sign only to files with one amount column; otherwise what the data says wins.
  */
-export function readFile(text: string, currency: string, choices: Choices): { analysis: Analysis; options: ImportOptions } {
-  let a = analyse(text, { currency, mapping: choices.mapping });
+export function readFile(
+  text: string,
+  currency: string,
+  choices: Choices,
+  parsed: ParsedCsv | null = parseImport(text),
+): { analysis: Analysis; options: ImportOptions } {
+  const rows = parsed ?? undefined; // over the size limit: analyse refuses it without parsing
+  let a = analyse(text, { currency, mapping: choices.mapping }, rows);
   const orderChoosable = a.dateOrderGuessed;
   const signChoosable = a.mapping?.amount !== undefined;
   const dateOrder = choices.dateOrder && orderChoosable ? choices.dateOrder : undefined;
   const spendingSign = choices.spendingSign && signChoosable ? choices.spendingSign : undefined;
   if ((dateOrder && dateOrder !== a.dateOrder) || (spendingSign && spendingSign !== a.spendingSign)) {
-    a = analyse(text, { currency, mapping: choices.mapping, dateOrder, spendingSign });
+    a = analyse(text, { currency, mapping: choices.mapping, dateOrder, spendingSign }, rows);
   }
   return {
     analysis: a,
@@ -273,7 +282,7 @@ function cleanFileName(v: unknown): string {
 
 const uploadSchema = z.object({
   csv: z.string()
-    .max(MAX_IMPORT_CHARS, 'That file is too big to import in one go (2 MB at most). Export a shorter date range and try again.')
+    .max(MAX_IMPORT_CHARS, `That file is too big to import in one go (${MAX_IMPORT_LABEL} at most). Export a shorter date range and try again.`)
     .refine((s) => s.trim() !== '', 'Choose your bank’s CSV file first.'),
   fileName: z.string().max(1000).optional(),
 });
@@ -437,18 +446,19 @@ export function importRouter(ctx: RouteCtx): Router {
       return;
     }
     const currency = ctx.prefs().currency;
-    let read = readFile(p.data.csv, currency, {});
+    const parsed = parseImport(p.data.csv); // once per request: every reading below reuses it
+    let read = readFile(p.data.csv, currency, {}, parsed);
     const profile = readProfile(repo, read.analysis.signature);
     if (profile) {
       // A saved sign is only an answer to "every amount is positive: which way is spending?";
       // a file whose amounts settle it reads by its own data (many banks share a header).
       const askSign = profile.mapping.amount !== undefined
-        && analyse(p.data.csv, { currency, mapping: profile.mapping }).askSign;
+        && analyse(p.data.csv, { currency, mapping: profile.mapping }, parsed ?? undefined).askSign;
       const withProfile = readFile(p.data.csv, currency, {
         mapping: profile.mapping,
         dateOrder: profile.dateOrder,
         spendingSign: askSign ? profile.spendingSign : undefined,
-      });
+      }, parsed);
       if (!withProfile.analysis.needsMapping) read = withProfile;
     }
     const { analysis, options } = read;

@@ -301,15 +301,17 @@ describe('delete with Undo', () => {
     const before = row(h, id);
     const del = await h.me.post(`/entries/${id}/delete`, { month: '2026-03', back: '/' }, true);
     expect(del.status).toBe(200);
-    expect(JSON.parse(del.headers['hx-trigger'] as string)).toEqual({ entriesChanged: true, closeSheet: true });
-    expect(del.headers['hx-retarget']).toBe('#toast');
+    // from Home: Home's view comes back with the toast (one round trip)
+    expect(del.headers['hx-trigger']).toBe('closeSheet');
+    expect(del.headers['hx-retarget']).toBe('#home-view');
+    expect(del.text).toContain('<div id="toast" hx-swap-oob="innerHTML">');
     expect(del.text).toContain('Deleted');
     expect(del.text).toContain('>Undo</button>');
     expect(del.text).toContain('name="back" value="/"');
     expect(row(h, id)).toBeUndefined();
     const undo = await h.me.post('/entries/undo', { token: tokenOf(del.text), back: '/' }, true);
     expect(undo.status).toBe(200);
-    expect(JSON.parse(undo.headers['hx-trigger'] as string)).toMatchObject({ entriesChanged: true });
+    expect(undo.headers['hx-retarget']).toBe('#home-view');
     expect(undo.text).toContain('Restored · $12.50 Groceries');
     expect(row(h, id)).toEqual(before);
   });

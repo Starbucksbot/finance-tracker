@@ -1,0 +1,5 @@
+<%# A save in a sheet over Home: Home's numbers and the toast in one response (HX-Retarget
+    #home-view; the toast goes out of band). The chart doesn't draw itself in again (app.js only
+    animates it on a full page load). %>
+<%- include('home-view') %>
+<div id="toast" hx-swap-oob="innerHTML"><%- include('toast', toast) %></div>

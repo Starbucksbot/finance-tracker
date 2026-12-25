@@ -18,8 +18,9 @@ const MSG = {
 type Field = keyof typeof MSG;
 type Errors = Partial<Record<Field | 'form', string>>;
 
-const editSchema = z.object({
-  amount: moneyField(parseAmount, 'bad amount'),
+/** `currency`: the person's own (a lone "1,234" is refused in euros). */
+const editSchema = (currency: string) => z.object({
+  amount: moneyField((s) => parseAmount(s, currency), 'bad amount'),
   categoryId: z.string(),
   note: z.string().trim().max(200),
   cadence: z.enum(CADENCES),
@@ -114,7 +115,7 @@ export function recurringRouter(ctx: RouteCtx): Router {
       nextDate: str(b['nextDate']),
     };
     const errors: Errors = {};
-    const p = editSchema.safeParse(values);
+    const p = editSchema(ctx.prefs().currency).safeParse(values);
     if (!p.success) {
       for (const i of p.error.issues) {
         const f = String(i.path[0] ?? '') as Field;

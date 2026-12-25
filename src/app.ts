@@ -6,12 +6,12 @@ import { todayIn } from './months.js';
 import { cookieNames, csrfProtection, requireLogin, requireOwnPassword, sessionMiddleware, signedInUser } from './auth.js';
 import { prefsFor, type Config, type Prefs } from './config.js';
 import type { Db } from './db/index.js';
-import { createAuthRepo, createHouseholdRepo, createRepo, createStreakBoardRepo } from './db/repo.js';
+import { createAuthRepo, createHouseholdRepo, createRepo, createStreakBoardRepo, type RequestScope, type ScopedUid } from './db/repo.js';
 import { loginRouter } from './routes/login.js';
 import { overviewRouter } from './routes/overview.js';
 import { entriesRouter } from './routes/entries.js';
 import { searchRouter } from './routes/search.js';
-import { categoriesRouter } from './routes/categories.js';
+import { categoriesCssUrl, categoriesRouter } from './routes/categories.js';
 import { budgetsRouter } from './routes/budgets.js';
 import { exportRouter } from './routes/export.js';
 import { moreRouter } from './routes/more.js';
@@ -29,6 +29,8 @@ import { runRecurring } from './recurring.js';
 import { createNotifier, type Notifier } from './notifier.js';
 import { pushRouter } from './routes/push.js';
 import { makeRouteCtx, safeBack } from './routes/ctx.js';
+import { loadAssets } from './assets.js';
+import { compression } from './compress.js';
 
 export interface AppDeps {
   config: Config;
@@ -48,6 +50,9 @@ export interface AppDeps {
    */
   backupProblem?: () => string | null;
 }
+
+/** What a signed-in request runs inside: who it is, their currency and zone, the request's scope. */
+type Signed = { id: number } & Prefs & RequestScope;
 
 const CSP = [
   "default-src 'self'",
@@ -76,17 +81,23 @@ export function createApp(
   // the account from there for every query and refuses to run without one, so a route can't
   // reach another person's data even by mistake. "Today" and money formatting read the
   // person's own time zone and currency from the same place.
-  const signedIn = new AsyncLocalStorage<{ id: number } & Prefs>();
-  const current = (): { id: number } & Prefs => {
+  // The store also carries the request's scope (RequestScope in db/accounts.ts): a page view's
+  // read memo (balances summed once per GET) and whether badges were already checked.
+  const signedIn = new AsyncLocalStorage<Signed>();
+  const current = (): Signed => {
     const store = signedIn.getStore();
     if (store === undefined) throw new Error('data access outside a signed-in request');
     return store;
   };
-  const repo = createRepo(db, () => current().id);
+  const repoUid: ScopedUid = Object.assign(() => current().id, { scope: (): RequestScope | undefined => signedIn.getStore() });
+  const repo = createRepo(db, repoUid);
   // Shared goals span people: a separate repo whose methods take the viewer's id explicitly and
   // return only totals, names and the viewer's own account.
   const household = createHouseholdRepo(db, config.CURRENCY);
   const notifier = deps.notifier ?? createNotifier({ db, config, log });
+
+  // app.css, app.js, lib.js and htmx: hashed and precompressed once (re-read when edited in dev).
+  const assets = loadAssets(rootDir, { watch: config.NODE_ENV === 'development' });
 
   const app = express();
   app.disable('x-powered-by');
@@ -111,8 +122,15 @@ export function createApp(
     if (config.NODE_ENV === 'production') {
       res.set('Strict-Transport-Security', 'max-age=31536000');
     }
+    // Views link the fingerprinted files through this ('/app.css' → '/app.css?v=<hash>').
+    res.locals['asset'] = (path: string): string => assets.url(path);
     next();
   });
+  // gzip / brotli for text responses (see compress.ts for why HTML is included).
+  app.use(compression());
+  // '/app.css?v=<current hash>' etc.: from memory, precompressed, cached for a year. No v or an
+  // old v falls through to the handlers below with their usual caching.
+  app.use((req, res, next) => assets.middleware(req, res, next));
 
   // The service worker must never be served stale from the HTTP cache (Chrome checks it for
   // updates; no-cache makes it revalidate every time).
@@ -196,28 +214,51 @@ export function createApp(
     // a shared goal's amounts are in its members' currency (never converted)
     res.locals.moneyIn = (cents: number, currency: string | null): string => formatCents(cents, currency ?? prefs.currency);
     res.locals.symbol = currencySymbol(prefs.currency);
+    res.locals['currency'] = prefs.currency; // <body data-currency>: lib.js amountCents follows the same rule
     // app.js compares these with the phone's clock when the app comes back from the background.
     res.locals.clientToday = todayIn(prefs.timeZone, new Date((deps.now ?? Date.now)()));
     res.locals.clientZone = prefs.timeZone;
     // This page's own address: where the Add sheet comes back to, and what a page reloads
     // when an entry changes under it.
     res.locals.here = safeBack(req.originalUrl) ?? '/';
-    signedIn.run({ id: user.id, ...prefs }, next);
+    // The head's /categories.css link, versioned by this person's colours (read at render time,
+    // inside the signed-in context below).
+    res.locals['categoriesCss'] = (): string => categoriesCssUrl(repo);
+    signedIn.run({ id: user.id, ...prefs, reads: null, badgesChecked: false }, next);
   });
   const ctx = makeRouteCtx(config, repo, deps.now ?? Date.now, current);
   // Repeating entries that came due are posted before any page reads the data (one indexed
   // query when nothing is due). Never throws; skipped ones are logged.
-  app.use((_req, _res, next) => {
+  app.use((req, _res, next) => {
     runRecurring(repo, ctx.today(), log, `user ${current().id}`);
+    // From here on a page view remembers what it has read (listAccounts); a write never does.
+    if (req.method === 'GET' || req.method === 'HEAD') current().reads = new Map();
     next();
   });
-  // A saved, edited or restored entry can push a budget past 80 % / 100 %: check that person's
-  // alerts right away instead of waiting for the next tick (still sent at most once).
+  // After a save has answered:
+  // - a saved, edited or restored entry can push a budget past 80 % / 100 %: check that person's
+  //   alerts right away instead of waiting for the next tick (still sent at most once);
+  // - any write can earn a badge (an entry, a check-in, a deposit or goal, a payment, an import,
+  //   a budget…): bring that person's badges up to date, unless the page it answered with already
+  //   did (celebrations on a write). Page views never check badges, they only show what's pending;
+  //   the notifier tick catches the ones a date earns.
   app.use((req, res, next) => {
-    if (req.method === 'POST' && (/^\/entries(\/|$)/.test(req.path) || /^\/import\/\d+\/confirm$/.test(req.path))) {
-      const id = current().id;
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+    const store = current();
+    const entrySaved = req.method === 'POST' && (/^\/entries(\/|$)/.test(req.path) || /^\/import\/\d+\/confirm$/.test(req.path));
+    const badges = !/^\/push(\/|$)/.test(req.path);
+    if (entrySaved || badges) {
       res.on('finish', () => {
-        if (res.statusCode < 400) notifier.entrySaved(id);
+        if (res.statusCode >= 400) return;
+        if (entrySaved) notifier.entrySaved(store.id);
+        if (badges && !store.badgesChecked) {
+          store.badgesChecked = true;
+          try {
+            createRepo(db, store.id).checkBadges(todayIn(store.timeZone, new Date((deps.now ?? Date.now)())));
+          } catch (err) {
+            log(`error: badges for user ${store.id}: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
       });
     }
     next();

@@ -26,7 +26,7 @@ import {
 import { NET_SPENT, sumOf, type Kind, type Uid } from './common.js';
 import { readBudgetMonths } from './budgets.js';
 import { createHouseholdRepo } from './household.js';
-import type { Goal } from './accounts.js';
+import { requestScope, type Goal } from './accounts.js';
 
 export type ChallengeStatus = 'active' | 'won' | 'lost' | 'cancelled';
 
@@ -133,7 +133,7 @@ export function habitMethods(db: Db, uid: Uid, deps: { listGoals: (today: string
     })();
   const toChallenge = (c: ChallengeRow, today: string): Challenge => ({ ...c, progress: challengeFacts(c, today) });
 
-  return {
+  const self = {
     // ---- habits: activity, check-ins, badges ----
     /**
      * Activity days up to `upTo` (inclusive), oldest first: days with an entry the person made
@@ -231,6 +231,28 @@ export function habitMethods(db: Db, uid: Uid, deps: { listGoals: (today: string
       const ins = db.prepare('INSERT OR IGNORE INTO badges (user_id, code, earned_on) VALUES (?, ?, ?)');
       const won = settleChallenges(today);
       return [...db.transaction(() => codes.filter((c) => ins.run(uid(), c, today).changes > 0))(), ...won];
+    },
+
+    /**
+     * Decide the challenges whose week is over (cheap: only active ones are looked at). Pages that
+     * list badges or wins call it first, since they no longer run checkBadges. New badge codes.
+     */
+    settleChallenges(today: string): string[] {
+      return settleChallenges(today);
+    },
+
+    /**
+     * Before a page shows celebrations: on a write request (or outside a request: tools, tests)
+     * bring badges up to date, once per request. A page view checks nothing: every save brings
+     * them up to date right after it answers (app.ts) and the notifier tick catches the ones a
+     * date earns (a month over, interest on the 1st), so a page view only reads.
+     */
+    badgesBeforeCelebrating(today: string): void {
+      const scope = requestScope(uid);
+      if (scope?.reads) return; // a page view
+      if (scope?.badgesChecked) return;
+      self.checkBadges(today);
+      if (scope) scope.badgesChecked = true;
     },
 
     /** Goal milestones (own and shared) not celebrated yet; they're marked seen as they're returned. */
@@ -337,6 +359,7 @@ export function habitMethods(db: Db, uid: Uid, deps: { listGoals: (today: string
       db.prepare('UPDATE users SET share_streak = ? WHERE id = ?').run(on ? 1 : 0, uid());
     },
   };
+  return self;
 }
 
 /**

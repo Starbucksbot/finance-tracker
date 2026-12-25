@@ -236,6 +236,7 @@ describe('progress pages', () => {
     const h = await two('2026-12-10T15:00:00Z');
     for (const d of ['01', '02', '03', '05', '06', '07', '08', '09']) h.myRepo.checkIn(`2026-12-${d}`);
     spend(h.myRepo, '2026-12-02');
+    h.myRepo.checkBadges('2026-12-10'); // what a save (app.ts) or the notifier tick does; page views don't
     const page = await h.me.get('/progress');
     expect(page.status).toBe(200);
     expect(page.headers['cache-control']).toContain('no-store');
@@ -335,6 +336,7 @@ describe('progress pages', () => {
     const a = r.createAccount({ name: 'Trip fund', kind: 'savings', openingCents: 100_000 }, '2026-12-01');
     if (!a.ok) throw new Error('acct');
     r.createGoal({ kind: 'save', accountId: a.id, name: 'Done already', targetCents: 100_000 }, '2026-12-01');
+    r.checkBadges('2026-12-22'); // what a save (app.ts) or the notifier tick does; page views don't
     const home = (await h.me.get('/')).text;
     expect(home).toContain('Done already · reached');
     expect((await h.me.get('/')).text).not.toContain('Done already · reached');

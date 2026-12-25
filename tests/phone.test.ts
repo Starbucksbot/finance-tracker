@@ -15,7 +15,7 @@ const css = readFileSync(new URL('../public/app.css', import.meta.url), 'utf8');
 
 describe('amounts: one rule on the server and in the browser', () => {
   const lib = loadPage(() => {}, true).window.moneyLib as unknown as {
-    amountCents(s: string, max?: number, allowZero?: boolean): number | null;
+    amountCents(s: string, max?: number, allowZero?: boolean, currency?: string): number | null;
   };
 
   it.each([
@@ -69,7 +69,7 @@ describe('amounts: one rule on the server and in the browser', () => {
 
   it('the split helper uses that rule (no parser of its own)', () => {
     const js = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-    expect(js).toContain('const cents = (text) => lib.amountCents(text);');
+    expect(js).toContain('const cents = (text) => lib.amountCents(text, undefined, undefined, document.body?.dataset?.currency);');
     expect(js).not.toMatch(/function cents\(/);
     expect(MAX_CENTS).toBe(10_000_000); // lib.js's default limit
   });
@@ -513,7 +513,7 @@ describe('contrast and native feel', () => {
     expect(html).not.toContain('user-scalable');
     expect(html).not.toContain('maximum-scale');
     expect(html).toContain('"timeout":30000');
-    expect(html).toContain('<script src="/lib.js" defer></script>\n  <script src="/app.js" defer></script>');
+    expect(html).toMatch(/<script src="\/lib\.js\?v=[0-9a-f]{8}" defer><\/script>\n  <script src="\/app\.js\?v=[0-9a-f]{8}" defer><\/script>/);
   });
 });
 

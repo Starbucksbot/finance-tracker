@@ -20,6 +20,21 @@ describe('parseAmount', () => {
     'rejects %j',
     (input) => expect(parseAmount(input)).toBeNull(),
   );
+
+  // 2026-12-25: a first group starting with 0 is not thousands; a lone "1,234" is ambiguous in euros.
+  it.each(['0,001', '000,500', '0 500', '0.123.456'])('rejects %j (leading 0 group)', (input) => {
+    expect(parseAmount(input)).toBeNull();
+    expect(parseAmount(input, 'EUR')).toBeNull();
+  });
+  it('reads a lone comma group by currency', () => {
+    expect(parseAmount('1,234')).toBe(123400);
+    expect(parseAmount('1,234', 'USD')).toBe(123400);
+    expect(parseAmount('1,234', 'CAD')).toBe(123400);
+    expect(parseAmount('12,345', 'EUR')).toBeNull();
+    expect(parseAmount('12,34', 'EUR')).toBe(1234);
+    expect(parseAmount('0,50', 'EUR')).toBe(50);
+    expect(parseAmount('1.234,56', 'EUR')).toBe(123456);
+  });
 });
 
 describe('formatting', () => {

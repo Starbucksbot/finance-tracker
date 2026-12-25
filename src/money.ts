@@ -10,9 +10,11 @@ export const MAX_BALANCE_CENTS = 100_000_000_000;
  * digits, all split by the same mark (`,` `.` or a space) that isn't the decimal one:
  * "1.234,56", "1,234.56", "1 234,56", "1234,5", ",50". "1.234" alone is refused: it's a
  * thousand to someone using euros and a typo (three decimals) to someone using dollars.
- * "1,234" is a thousand, since nobody writes cents with three digits after a comma.
+ * "1,234" is a thousand in dollars, but refused for someone using euros (`currency` 'EUR'): they
+ * write decimals with a comma, so "12,345" is as ambiguous to them as "1.234" is to everyone.
+ * A grouped number never starts with a 0 group ("0,001", "000,500"); "0,50" is a plain decimal.
  */
-function parseCents(input: string, opts: { allowZero: boolean; max: number }): number | null {
+function parseCents(input: string, opts: { allowZero: boolean; max: number; currency?: string | undefined }): number | null {
   const s = input
     .normalize('NFKC') // no-break and narrow spaces → plain spaces
     .trim()
@@ -30,6 +32,8 @@ function parseCents(input: string, opts: { allowZero: boolean; max: number }): n
     const sep = g[1];
     if (dec && sep === dec[2]) return null; // "1.234.56"
     if (!dec && sep === '.' && whole.split('.').length === 2) return null; // "1.234": ambiguous
+    if (!dec && sep === ',' && opts.currency === 'EUR' && whole.split(',').length === 2) return null; // "12,345" in euros
+    if (whole.startsWith('0')) return null; // "0,001", "000,500": not a thousands group
     whole = whole.replace(/[., ]/g, '');
   }
   const cents = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
@@ -40,13 +44,15 @@ function parseCents(input: string, opts: { allowZero: boolean; max: number }): n
 /**
  * Parse what a person types into integer cents. Accepts "12.50", "12,5", "1 234,56",
  * "1,234.56", "1.234,56", "$12", "12,50 €". Returns null for anything else (negative, zero, text,
- * 3 decimals, a lone "1.234", too big).
+ * 3 decimals, a lone "1.234", a lone "1,234" when `currency` is 'EUR', "0,001", too big).
+ * `currency` is the person's own (ctx.prefs().currency); left out, "1,234" is a thousand.
  */
-export const parseAmount = (input: string): number | null => parseCents(input, { allowZero: false, max: MAX_CENTS });
+export const parseAmount = (input: string, currency?: string): number | null =>
+  parseCents(input, { allowZero: false, max: MAX_CENTS, currency });
 
 /** Like parseAmount, but for what an account holds: zero is fine, up to MAX_BALANCE_CENTS. */
-export const parseBalance = (input: string): number | null =>
-  parseCents(input, { allowZero: true, max: MAX_BALANCE_CENTS });
+export const parseBalance = (input: string, currency?: string): number | null =>
+  parseCents(input, { allowZero: true, max: MAX_BALANCE_CENTS, currency });
 
 /**
  * A yearly rate typed as a percent ("4.25", "4,25", "4.25 %") → basis points (425).

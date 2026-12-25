@@ -9,9 +9,11 @@
    * a currency sign first or last; the last "." or "," followed by one or two digits is the
    * decimal mark; before it, plain digits or groups of exactly three digits split by one other
    * mark ("," "." or a space). "1.234,56", "1,234.56", "1 234,56", "12,5", ",50" pass; a lone
-   * "1.234" is refused (a thousand in euros, a typo in dollars).
+   * "1.234" is refused (a thousand in euros, a typo in dollars); so is a lone "1,234" when
+   * `currency` is 'EUR' (they write decimals with a comma), and a first group starting with 0
+   * ("0,001", "000,500"). `currency`: the form's data-currency.
    */
-  function amountCents(input, max = 10000000, allowZero = false) {
+  function amountCents(input, max = 10000000, allowZero = false, currency = undefined) {
     const s = String(input ?? '')
       .normalize('NFKC')
       .trim()
@@ -28,6 +30,8 @@
       if (!g) return null;
       if (dec && g[1] === dec[2]) return null;
       if (!dec && g[1] === '.' && whole.split('.').length === 2) return null;
+      if (!dec && g[1] === ',' && currency === 'EUR' && whole.split(',').length === 2) return null;
+      if (whole.startsWith('0')) return null;
       whole = whole.replace(/[., ]/g, '');
     }
     const cents = Number(whole) * 100 + Number(frac.padEnd(2, '0'));

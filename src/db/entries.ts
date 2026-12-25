@@ -4,7 +4,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import type { Db } from './index.js';
-import { isDate, lastMonths, monthEnd, monthRange, monthStart, type Month } from '../months.js';
+import { isDate, lastMonths, monthEnd, monthRange, monthStart, nextDay, type Month } from '../months.js';
 import type { YearMonth } from '../habits.js';
 import { LOGGED, NET_SPENT, SPEND_OR_INCOME, amountOk, ownCategoryKind, type EntryKind, type Kind, type Uid } from './common.js';
 import { isCash, type AccountKind, type ActivityKind } from './accounts.js';
@@ -119,6 +119,19 @@ const SEARCH_WHERE = `
     AND (@dfrom IS NULL OR e.date >= @dfrom)
     AND (@dto IS NULL OR e.date <= @dto)
     AND (@like IS NULL OR e.note LIKE @like ESCAPE '\\' OR c.name LIKE @like ESCAPE '\\')`;
+
+/**
+ * Spending less refunds per category per month from ? to ? (dates, the end exclusive), each
+ * floored at 0. This is the window budgets use (readBudgetMonths): a refund lowers its own
+ * category's spending in its own month, never below zero, so returning last month's TV doesn't
+ * lower this month's groceries, and refund money beyond what that category spent that month is
+ * dropped (it is never income). Every whole-month or longer spending total sums these rows.
+ * Binds: user id, from, to.
+ */
+const CATEGORY_MONTH_SPENT = `
+  SELECT e.category_id AS categoryId, substr(e.date, 1, 7) AS month, MAX(0, SUM(${NET_SPENT})) AS cents
+  FROM entries e WHERE e.user_id = ? AND e.kind IN ('expense','refund') AND e.date >= ? AND e.date < ?
+  GROUP BY e.category_id, substr(e.date, 1, 7)`;
 
 /** A combo the person enters often (one tap fills the form). */
 export interface Favorite {
@@ -511,17 +524,17 @@ export function entryMethods(db: Db, uid: Uid) {
     },
 
     // ---- totals ----
-    /** Spent = spending less refunds (never below zero). */
+    /** Spent = spending less refunds, per category (each never below zero; CATEGORY_MONTH_SPENT). */
     monthTotals(month: Month): MonthTotals {
-      const rows = db
+      const incomeCents = db
         .prepare(
-          `SELECT e.kind AS kind, COALESCE(SUM(e.amount_cents), 0) AS cents FROM entries e
-           WHERE e.user_id = ? AND ${LOGGED} AND e.date >= ? AND e.date < ? GROUP BY e.kind`,
+          `SELECT COALESCE(SUM(e.amount_cents), 0) FROM entries e
+           WHERE e.user_id = ? AND e.kind = 'income' AND e.date >= ? AND e.date < ?`,
         )
-        .all(uid(), monthStart(month), monthEnd(month)) as Array<{ kind: EntryKind; cents: number }>;
-      const of = (k: EntryKind): number => rows.find((r) => r.kind === k)?.cents ?? 0;
-      const incomeCents = of('income');
-      const spentCents = Math.max(0, of('expense') - of('refund'));
+        .pluck().get(uid(), monthStart(month), monthEnd(month)) as number;
+      const spentCents = db
+        .prepare(`SELECT COALESCE(SUM(cents), 0) FROM (${CATEGORY_MONTH_SPENT})`)
+        .pluck().get(uid(), monthStart(month), monthEnd(month)) as number;
       return { incomeCents, spentCents, netCents: incomeCents - spentCents };
     },
 
@@ -529,13 +542,20 @@ export function entryMethods(db: Db, uid: Uid) {
      * Each day of `month` with something entered: income, spending less refunds, and how much of
      * that spending was repeating bills (a rule's repeats and the entry it was set up from). For
      * Home's chart; days with nothing are left out.
+     *
+     * A day's out, per category, is how much that category's running month total (spending less
+     * refunds from the 1st, floored at 0 each day) moved that day; the day's out sums those. So a
+     * refund only takes off what its own category has spent so far this month (the same rule as
+     * the daily amount in budgets.ts), the days of a month always add up to exactly monthTotals'
+     * spent (the floors telescope to max(0, the category's month total)), and a day's out is
+     * below zero only when a refund gives back something bought earlier in the same month.
      */
     dailyTotals(month: Month): DayTotals[] {
-      return db
+      const days = db
         .prepare(
           `SELECT e.date AS date,
                   SUM(CASE WHEN e.kind = 'income' THEN e.amount_cents ELSE 0 END) AS inCents,
-                  SUM(CASE WHEN e.kind IN ('expense','refund') THEN ${NET_SPENT} ELSE 0 END) AS outCents,
+                  0 AS outCents,
                   SUM(CASE WHEN e.kind = 'expense' AND (e.recurring_id IS NOT NULL OR e.id IN (
                         SELECT first_entry_id FROM recurring WHERE user_id = ? AND kind = 'expense' AND first_entry_id IS NOT NULL))
                       THEN e.amount_cents ELSE 0 END) AS billCents
@@ -543,6 +563,24 @@ export function entryMethods(db: Db, uid: Uid) {
            GROUP BY e.date ORDER BY e.date`,
         )
         .all(uid(), uid(), monthStart(month), monthEnd(month)) as DayTotals[];
+      const net = db
+        .prepare(
+          `SELECT e.category_id AS categoryId, e.date AS date, SUM(${NET_SPENT}) AS cents
+           FROM entries e WHERE e.user_id = ? AND e.kind IN ('expense','refund') AND e.date >= ? AND e.date < ?
+           GROUP BY e.category_id, e.date ORDER BY e.category_id, e.date`,
+        )
+        .all(uid(), monthStart(month), monthEnd(month)) as Array<{ categoryId: number; date: string; cents: number }>;
+      const byDate = new Map(days.map((d) => [d.date, d]));
+      let category: number | null = null;
+      let running = 0; // this category's month total so far, before the floor
+      for (const r of net) {
+        if (r.categoryId !== category) { category = r.categoryId; running = 0; }
+        const before = Math.max(0, running);
+        running += r.cents;
+        const day = byDate.get(r.date);
+        if (day) day.outCents += Math.max(0, running) - before;
+      }
+      return days;
     },
 
     /** Biggest first. Only categories with spending (less refunds) above zero. */
@@ -562,19 +600,19 @@ export function entryMethods(db: Db, uid: Uid) {
       const months = lastMonths(endMonth, n);
       const first = months[0] as Month;
       const rows = db
-        .prepare(
-          `SELECT substr(e.date, 1, 7) AS month, SUM(${NET_SPENT}) AS cents FROM entries e
-           WHERE e.user_id = ? AND e.kind IN ('expense','refund') AND e.date >= ? AND e.date < ?
-           GROUP BY month`,
-        )
+        .prepare(`SELECT month, SUM(cents) AS cents FROM (${CATEGORY_MONTH_SPENT}) GROUP BY month`)
         .all(uid(), monthStart(first), monthEnd(endMonth)) as Array<{ month: Month; cents: number }>;
-      const byMonth = new Map(rows.map((r) => [r.month, Math.max(0, r.cents)]));
+      const byMonth = new Map(rows.map((r) => [r.month, r.cents]));
       return months.map((month) => ({ month, cents: byMonth.get(month) ?? 0 }));
     },
 
     // ---- year in review ----
     /** Every month of `year`: income, spending less refunds, saved (deposits − withdrawals) and entries logged. */
     yearMonths(year: number): YearMonth[] {
+      const spent = db
+        .prepare(`SELECT month, SUM(cents) AS cents FROM (${CATEGORY_MONTH_SPENT}) GROUP BY month`)
+        .all(uid(), `${year}-01-01`, `${year + 1}-01-01`) as Array<{ month: Month; cents: number }>;
+      const spentOf = new Map(spent.map((r) => [r.month, r.cents]));
       const rows = db.prepare(
         `SELECT substr(date, 1, 7) AS month, kind, SUM(amount_cents) AS cents, COUNT(*) AS n FROM entries
          WHERE user_id = ? AND kind IN ('expense','income','refund','deposit','withdrawal') AND date >= ? AND date < ?
@@ -588,21 +626,23 @@ export function entryMethods(db: Db, uid: Uid) {
         return {
           month,
           incomeCents: inc.cents,
-          spentCents: Math.max(0, exp.cents - ref.cents),
+          spentCents: spentOf.get(month) ?? 0,
           savedCents: of('deposit').cents - of('withdrawal').cents,
           entries: exp.n + inc.n + ref.n,
         };
       });
     },
 
-    /** Spending (less refunds) per category from `from` to `to` (dates, inclusive), biggest first. */
+    /**
+     * Spending (less refunds) per category from `from` to `to` (dates, inclusive), biggest first.
+     * Each month is floored at 0 on its own (CATEGORY_MONTH_SPENT), so these add up to yearMonths.
+     */
     spendingByCategoryBetween(from: string, to: string, limit = 5): CategorySpend[] {
       return db.prepare(
-        `SELECT c.id AS categoryId, c.name, c.color, SUM(${NET_SPENT}) AS cents
-         FROM entries e JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
-         WHERE e.user_id = ? AND e.kind IN ('expense','refund') AND e.date >= ? AND e.date <= ?
+        `SELECT c.id AS categoryId, c.name, c.color, SUM(s.cents) AS cents
+         FROM (${CATEGORY_MONTH_SPENT}) s JOIN categories c ON c.id = s.categoryId AND c.user_id = ?
          GROUP BY c.id HAVING cents > 0 ORDER BY cents DESC, c.name COLLATE NOCASE LIMIT ?`,
-      ).all(uid(), from, to, limit) as CategorySpend[];
+      ).all(uid(), from, nextDay(to), uid(), limit) as CategorySpend[];
     },
 
     /** The biggest single expense from `from` to `to` (dates, inclusive); the latest on a tie. */

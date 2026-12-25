@@ -436,6 +436,11 @@ describe('shared goal pages', () => {
     addUser(h.db, 'cy', 'cy-password-12', 'Cy');
     const cyId = h.db.prepare("SELECT id FROM users WHERE username = 'cy'").pluck().get() as number;
     expect(createHouseholdRepo(h.db).join(cyId, id, acct(createRepo(h.db, cyId), 'Cy Save', 'savings', 0))).toBe('ok');
+    // Cy's join earns Ann's and Ben's milestone: a page view only shows it once the notifier tick
+    // (or one of their own saves) has brought their badges up to date
+    expect((await h.ben.get('/savings')).text).not.toContain('class="celebrate"');
+    h.annRepo.checkBadges(TODAY);
+    h.benRepo.checkBadges(TODAY);
     const first = (await h.ben.get('/savings')).text;
     expect(first).toContain('class="celebrate"');
     expect(first).toContain('Halfway · 50%');

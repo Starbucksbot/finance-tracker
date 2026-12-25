@@ -1,6 +1,6 @@
 <%# The one Add button (Home, Entries, Budgets, Savings). htmx opens the entry sheet over this
     page; without JavaScript it's the /add page, which comes back here after saving. %>
 <% const addUrl = '/add?back=' + encodeURIComponent(locals.here || '/'); %>
-<a class="fab" href="<%= addUrl %>" hx-get="<%= addUrl %>" hx-target="#sheet-body">
+<a class="fab" href="<%= addUrl %>" hx-get="<%= addUrl %>" hx-target="#sheet-body" data-sheet-title="Add entry">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add
 </a>

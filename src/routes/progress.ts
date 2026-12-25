@@ -109,12 +109,14 @@ const challengeSchema = z.object({
 });
 
 /**
- * Goal milestones (own and shared) earned and not celebrated yet. Badges are brought up to date
- * first; the ones returned are marked seen, so each is celebrated once.
+ * Goal milestones (own and shared) earned and not celebrated yet; the ones returned are marked
+ * seen, so each is celebrated once. A page view only reads them (badges are brought up to date
+ * after each save and by the notifier tick); a save that answers with a page (a sheet's
+ * refreshed list) brings them up to date first, so its own milestone shows right away.
  */
 export function celebrations(ctx: RouteCtx): BadgeInfo[] {
   const { repo } = ctx;
-  repo.checkBadges(ctx.today());
+  repo.badgesBeforeCelebrating(ctx.today());
   const codes = repo.takeMilestones();
   if (!codes.length) return [];
   const names = repo.badgeNames();
@@ -174,7 +176,7 @@ export function progressRouter(ctx: RouteCtx, board: StreakBoardRepo): Router {
     const thisMonth = ctx.thisMonth();
     const asked = ctx.monthOr(req.query['month']);
     const month = asked > thisMonth ? thisMonth : asked;
-    repo.checkBadges(today);
+    repo.settleChallenges(today); // a week just over: its win is listed with the badges
     const activity = repo.activityDates(today);
     const activeDays = new Set(activity);
     const streak = streakInfo(activity, today);
@@ -238,7 +240,7 @@ export function progressRouter(ctx: RouteCtx, board: StreakBoardRepo): Router {
       categoryId = id;
     }
     if (kind === 'under_amount') {
-      target = parseAmount(values.amount);
+      target = parseAmount(values.amount, ctx.prefs().currency);
       if (target === null) return fail({ amount: MSG.amount });
     }
     if (kind === 'no_spend_days') {
@@ -289,7 +291,7 @@ export function progressRouter(ctx: RouteCtx, board: StreakBoardRepo): Router {
   router.get('/recap', (req, res) => {
     const today = ctx.today();
     const month = recapMonthOr(req.query['month'], today);
-    repo.checkBadges(today);
+    repo.settleChallenges(today);
     const totals = repo.monthTotals(month);
     const prevSpentCents = repo.monthTotals(prevMonth(month)).spentCents;
     const savedCents = repo.savedInMonth(month);

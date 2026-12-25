@@ -1,0 +1,187 @@
+<%# Home's view: the page itself (views/home.ejs), and what a save in a sheet over Home sends
+    back with its toast (home-saved.ejs), swapped in place of #home-view in the same response.
+    Its includes are relative to partials/. %>
+<div id="home-view">
+  <header class="month-bar">
+    <a class="step" href="/?month=<%= prev %>" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a>
+    <h1><%= monthTitle %></h1>
+    <a class="step" href="/?month=<%= next %>" aria-label="Next month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+  </header>
+
+  <%- include('celebrate') %>
+  <% if (current) { %>
+    <%- include('habit-bar') %>
+    <% if (coming && coming.items.length) { %>
+      <a class="coming-up" href="/bills?from=home">
+        <span><span class="muted">Coming up:</span>
+          <% coming.items.forEach(function (b, i) { %><%= i ? ', ' : ' ' %><span class="cu-item"><%= b.note || b.title %> <%= b.kind === 'expense' || b.kind === 'payment' ? '' : '+' %><%= money(b.amountCents) %> · <%= b.when %></span><% }); %><% if (coming.more) { %> <span class="muted">+<%= coming.more %> more</span><% } %></span>
+        <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+      </a>
+    <% } %>
+  <% } %>
+
+  <%# The big number on top of the month's chart (money in and out, day by day). %>
+  <section class="pace" aria-labelledby="h-left">
+    <% if (hero.kind === 'setup') { %>
+      <h2 id="h-left" class="pace-lab">Left for today</h2>
+      <p class="day-setup"><a class="text-link" href="/budgets"><%= hero.billsOnly ? 'Your limits are all repeating bills: set one for everyday spending to see a daily amount' : 'Set budgets to see a daily amount' %></a></p>
+    <% } else { const overCls = (hero.kind === 'today' && hero.over) || (hero.kind === 'month' && hero.negative); %>
+      <div class="<%= hero.kind === 'today' ? 'day-card' : 'month-card' %><%= overCls ? ' over' : '' %>">
+        <h2 id="h-left" class="pace-lab"><%= hero.label %></h2>
+        <div class="pace-big-row">
+          <strong class="pace-big"><%= hero.amount %></strong>
+          <% if (badge) { %><span class="pace-badge <%= badge.cls %>"><%= badge.text %></span><% } %>
+        </div>
+        <p class="pace-sub"><%= hero.detail %></p>
+      </div>
+    <% } %>
+
+    <% const first = charts[0]; %>
+    <div class="pace-ro" data-pace-readout aria-hidden="true">
+      <p class="pace-ro-t" data-ro="t"><%= first.first.t %></p>
+      <div class="pace-ro-row">
+        <span class="pace-ro-c"><small><i class="key k-in"></i><span>In <span data-ro="s"><%= first.first.s %></span></span></small><b class="t-in" data-ro="i"><%= first.first.i %></b></span>
+        <span class="pace-ro-c"><small><i class="key k-out"></i><span>Out <span data-ro="s2"><%= first.first.s %></span></span></small><b data-ro="o"><%= first.first.o %></b></span>
+        <span class="pace-ro-c" data-ro-budget<%= first.hasPlan ? '' : ' hidden' %>><small><i class="key k-plan"></i><span data-ro="bl"><%= first.first.bl %></span></small><b class="<%= first.first.bc %>" data-ro="b"><%= first.first.bs %></b></span>
+      </div>
+    </div>
+    <p class="sr-only" aria-live="polite" data-pace-live></p>
+
+    <% charts.forEach(function (c, ci) { const ch = c.chart; %>
+      <div class="pace-plot" data-pace="<%= c.key %>" data-days="<%= JSON.stringify(c.days) %>" data-known="<%= Math.max(1, ch.known) %>" data-n="<%= ch.n %>" data-slot="<%= ch.slotW %>" data-pad="<%= PAD.left %>" data-w="<%= W %>" data-has-plan="<%= c.hasPlan ? 1 : 0 %>" data-has-pace="<%= c.hasPace ? 1 : 0 %>"
+        tabindex="0" aria-label="<%= c.tabLabel %>, day by day. Use the left and right arrow keys to read each day."<% if (ci) { %> hidden<% } %>>
+        <svg class="pace-svg" viewBox="0 0 <%= W %> <%= H %>" role="img" aria-label="<%= c.summary %>">
+          <g class="pace-gridg">
+            <% c.grid.forEach(function (g) { %>
+              <line class="pace-grid" x1="<%= PAD.left %>" x2="<%= W - PAD.right %>" y1="<%= g.y %>" y2="<%= g.y %>"/>
+              <text class="pace-ytxt" x="<%= W - 2 %>" y="<%= g.y + 4 %>" text-anchor="end"><%= g.label %></text>
+            <% }); %>
+            <line class="pace-base" x1="<%= PAD.left %>" x2="<%= W - PAD.right %>" y1="<%= ch.base %>" y2="<%= ch.base %>"/>
+            <% ch.ticks.forEach(function (t) { %>
+              <text class="pace-xtxt" x="<%= Math.round(t.x * 10) / 10 %>" y="<%= H - 6 %>" text-anchor="<%= t.anchor %>"><%= c.mon %> <%= t.day %></text>
+            <% }); %>
+          </g>
+          <% if (ch.todayX !== null) { const tx = Math.round(ch.todayX * 10) / 10; %>
+            <line class="pace-today" x1="<%= tx %>" x2="<%= tx %>" y1="<%= PAD.top - 6 %>" y2="<%= ch.base %>"/>
+            <text class="pace-today-txt" x="<%= tx %>" y="<%= PAD.top - 11 %>" text-anchor="middle">Today</text>
+          <% } %>
+          <% if (ch.inArea) { %><path class="pace-in-area pace-fade pace-d2" d="<%= ch.inArea %>"/><% } %>
+          <% if (ch.planLine) { %><path class="pace-plan pace-fade pace-d3" d="<%= ch.planLine %>"/><% } %>
+          <path class="pace-in-line pace-draw" pathLength="1" d="<%= ch.inLine %>"/>
+          <path class="pace-out-line pace-draw pace-d1" pathLength="1" d="<%= ch.outLine %>"/>
+          <% if (ch.projOut) { %>
+            <path class="pace-proj-in pace-fade pace-d4" d="<%= ch.projIn %>"/>
+            <path class="pace-proj-out pace-fade pace-d4" d="<%= ch.projOut %>"/>
+            <circle class="pace-proj-dot pace-fade pace-d4" cx="<%= Math.round(ch.projEnd.x * 10) / 10 %>" cy="<%= Math.round(ch.projEnd.y * 10) / 10 %>" r="3"/>
+          <% } %>
+          <% if (ch.end) { %>
+            <circle class="pace-end-in pace-fade pace-d3" cx="<%= Math.round(ch.end.x * 10) / 10 %>" cy="<%= Math.round(ch.end.yIn * 10) / 10 %>" r="4"/>
+            <circle class="pace-end-out pace-fade pace-d3" cx="<%= Math.round(ch.end.x * 10) / 10 %>" cy="<%= Math.round(ch.end.yOut * 10) / 10 %>" r="4"/>
+          <% } %>
+          <g class="pace-cross is-off" data-cross>
+            <line class="pace-cross-line" x1="0" x2="0" y1="<%= PAD.top - 6 %>" y2="<%= ch.base %>"/>
+            <% if (c.hasPlan) { %><circle class="pace-cross-plan" r="3.5" cx="0" cy="0"/><% } %>
+            <circle class="pace-cross-in" r="5" cx="0" cy="0"/>
+            <circle class="pace-cross-out" r="5" cx="0" cy="0"/>
+          </g>
+        </svg>
+      </div>
+    <% }); %>
+    <div class="pace-seg" role="group" aria-label="Which month the chart shows" data-pace-seg hidden>
+      <% charts.forEach(function (c, ci) { %>
+        <button type="button" class="pace-seg-btn" data-pace-show="<%= c.key %>" aria-pressed="<%= ci ? 'false' : 'true' %>"><%= c.tabLabel %></button>
+      <% }); %>
+    </div>
+    <ul class="pace-legend" aria-hidden="true">
+      <li><i class="key k-in"></i>Money in</li>
+      <li><i class="key k-out"></i>Money out</li>
+      <li data-legend="plan"<%= first.hasPlan ? '' : ' hidden' %>><i class="key k-plan"></i>Budget</li>
+      <li data-legend="pace"<%= first.hasPace ? '' : ' hidden' %>><i class="key k-pace"></i>At this pace</li>
+    </ul>
+  </section>
+
+  <section class="home-sec" aria-labelledby="h-nums">
+    <h2 id="h-nums" class="home-h"><%= monthName %><%= current ? ' so far' : '' %></h2>
+    <% const net = totals.netCents; %>
+    <div class="nums">
+      <div class="num"><small>Money in</small><strong class="inc"><%= money(totals.incomeCents) %></strong></div>
+      <div class="num"><small>Money out</small><strong><%= money(totals.spentCents) %></strong></div>
+      <div class="num wide"><small>Left over</small><strong class="<%= net < 0 ? 'neg' : 'inc' %>"><%= net > 0 ? '+' : '' %><%= money(net) %></strong></div>
+    </div>
+    <% if (savedCents > 0) { %><p class="hint"><small>Put into savings: <%= money(savedCents) %></small></p><% } else if (savedCents < 0) { %><p class="hint"><small>Taken out of savings: <%= money(-savedCents) %></small></p><% } %>
+  </section>
+
+  <% if (debts.length) { %>
+    <section class="home-sec" aria-labelledby="h-debts">
+      <div class="home-h-row">
+        <h2 id="h-debts" class="home-h">Cards &amp; loans</h2>
+        <span class="home-meta"><%= money(owedCents) %> owed</span>
+      </div>
+      <ul class="hlist">
+        <% debts.forEach(function (d) { %>
+          <li>
+            <%# Opens the card's own sheet here (Pay is one tap in it); saving there reloads Home. %>
+            <a class="hrow <%= d.colorClass %>" href="/savings/debts/<%= d.id %>?from=home" hx-get="/savings/debts/<%= d.id %>?from=home" hx-target="#sheet-body" data-sheet-title="<%= d.name %>">
+              <span class="hrow-top"><span class="hname"><i class="dot" aria-hidden="true"></i><%= d.name %></span><b><%= money(d.owedCents) %></b></span>
+              <% if (d.paidPct !== null) { %><progress class="share" max="100" value="<%= d.paidPct %>" aria-hidden="true"></progress><% } %>
+              <span class="hrow-meta"><span><%= d.owedCents === 0 ? 'Paid off' : d.paidPct !== null ? d.paidPct + '% paid off' : (d.kind === 'card' ? 'Card' : 'Loan') %></span><span class="<%= d.statusTone ? 't-' + d.statusTone : '' %>"><%= d.statusText %></span></span>
+            </a>
+          </li>
+        <% }); %>
+      </ul>
+    </section>
+  <% } %>
+
+  <% if (savings) { %>
+    <section class="home-sec" aria-labelledby="h-save">
+      <div class="home-h-row">
+        <h2 id="h-save" class="home-h">Savings</h2>
+        <span class="home-meta"><%= money(savings.totalCents) %></span>
+      </div>
+      <a class="hrow hsave" href="/savings">
+        <% if (savings.goal) { const g = savings.goal; %>
+          <span class="hrow-top"><span class="hname"><%= g.name || g.accountName %></span><b><%= savings.pct %>%</b></span>
+          <progress class="prog<%= g.progress.status === 'behind' ? ' p-warn' : '' %>" max="100" value="<%= savings.pct %>" aria-hidden="true"></progress>
+          <span class="hrow-meta"><span><%= money(Math.max(0, g.currentCents)) %> of <%= money(g.targetCents) %></span><span><%= g.progress.status === 'done' ? 'Reached' : g.progress.neededCents ? money(g.progress.neededCents) + ' a month' : '' %></span></span>
+        <% } else { %>
+          <span class="hrow-top"><span class="hname">Set a goal to see how close you are</span></span>
+        <% } %>
+      </a>
+    </section>
+  <% } %>
+
+  <section class="panel" aria-labelledby="h-cats">
+    <h2 id="h-cats">Where your money went</h2>
+    <% if (!spend.length) { %>
+      <p class="muted pad">No spending yet in <%= monthTitle %>.</p>
+    <% } else { %>
+      <ul class="legend">
+        <% spend.forEach(function (s) { %>
+          <li class="cat-<%= s.categoryId %>">
+            <a class="lhit" href="<%= s.href %>">
+              <div class="lrow"><i class="dot" aria-hidden="true"></i><span><%= s.name %></span><em><%= s.percentLabel %></em><b><%= money(s.cents) %></b><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div>
+              <progress class="share" max="100" value="<%= s.bar %>" aria-hidden="true"></progress>
+            </a>
+          </li>
+        <% }); %>
+      </ul>
+      <p class="hint">Tap a category to see its entries.</p>
+    <% } %>
+  </section>
+
+  <section class="panel" aria-labelledby="h-months">
+    <h2 id="h-months">Last 12 months</h2>
+    <ol class="months">
+      <% series.forEach(function (p) { %>
+        <li>
+          <a class="mrow<%= p.month === month ? ' on' : '' %>" href="/?month=<%= p.month %>"<% if (p.month === month) { %> aria-current="page"<% } %>>
+            <span class="mlabel"><%= p.label %></span>
+            <progress class="share" max="<%= seriesMax %>" value="<%= p.cents %>" aria-hidden="true"></progress>
+            <b><%= money(p.cents) %></b>
+          </a>
+        </li>
+      <% }); %>
+    </ol>
+    <p class="hint">Tap a month to see it.</p>
+  </section>
+</div>

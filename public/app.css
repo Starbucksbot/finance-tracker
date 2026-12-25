@@ -237,6 +237,26 @@ dialog.sheet[open]::backdrop { animation: fade-in 200ms ease-out; }
 .sheet-form { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .sheet-form.tight { margin-top: 12px; }
 .sheet-form .btn { margin-top: 10px; }
+
+/* The sheet opens on the tap (app.js) with this until its content comes: the title, a close
+   button and three pulsing bars. Still under reduced motion. */
+.sheet-x { position: relative; }
+.sheet-x::before, .sheet-x::after {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 20px; height: 2px; border-radius: 1px;
+  background: currentColor; transform: translate(-50%, -50%) rotate(45deg);
+}
+.sheet-x::after { transform: translate(-50%, -50%) rotate(-45deg); }
+.sheet-loading { padding-bottom: 24px; }
+.skel { display: block; height: 48px; margin-top: 12px; border-radius: 10px; background: var(--surface-2); animation: skel-pulse 1.2s ease-in-out infinite; }
+.skel-a { height: 64px; }
+.skel-b { width: 82%; }
+.skel-c { width: 58%; }
+@keyframes skel-pulse { 50% { opacity: 0.45; } }
+
+/* A tapped trigger while what it opens is on its way (htmx adds .htmx-request to it): pressed. */
+a.htmx-request, button.htmx-request { opacity: 0.7; }
+.row.htmx-request, .hrow.htmx-request, a.bitem.htmx-request, .lhit.htmx-request { background: var(--surface-2); }
+.fab.htmx-request { background: var(--accent-press); transform: scale(0.96); opacity: 1; }
 .lab { font-size: 14px; color: #b0b0b0; margin: 12px 0 2px; display: block; }
 
 .seg { display: flex; margin: 0; padding: 4px; border: 0; background: var(--bg); border-radius: 13px; gap: 4px; }
@@ -428,6 +448,8 @@ button, [role='button'] {
 @media (prefers-reduced-motion: reduce) {
   .btn, .icon-btn, .fab { transition: none; }
   dialog.sheet[open], dialog.sheet[open]::backdrop { animation: none; }
+  .skel { animation: none; }
+  .fab.htmx-request { transform: none; }
 }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

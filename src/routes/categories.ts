@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import type { Category } from '../db/repo.js';
+import type { Category, Repo } from '../db/repo.js';
+import { shortHash } from '../assets.js';
 import { nextMonth } from '../months.js';
 import { COLOR_RE, PALETTE } from '../palette.js';
 import { notFound, renderSheet, sheetDone, sheetFail, type RouteCtx } from './ctx.js';
@@ -21,6 +22,22 @@ const MSG = {
 } as const;
 type Field = 'name' | 'kind' | 'color';
 
+/** The signed-in person's colour classes, because the CSP forbids inline style attributes. */
+export function categoriesCss(repo: Repo): string {
+  const rules = repo
+    .listCategories({ includeArchived: true })
+    .filter((c) => COLOR_RE.test(c.color))
+    .map((c) => `.cat-${c.id}{--cat:${c.color}}`);
+  PALETTE.forEach((hex, i) => rules.push(`.pc-${i}{--cat:${hex}}`));
+  return rules.join('\n');
+}
+
+/**
+ * '/categories.css?v=<hash of that person's CSS>': a new colour, category or palette gives a
+ * new address on the next page, so the old copy can be cached for good.
+ */
+export const categoriesCssUrl = (repo: Repo): string => `/categories.css?v=${shortHash(categoriesCss(repo))}`;
+
 
 export function categoriesRouter(ctx: RouteCtx): Router {
   const { repo } = ctx;
@@ -35,14 +52,15 @@ export function categoriesRouter(ctx: RouteCtx): Router {
     };
   };
 
-  /** Per-category colours as classes, because the CSP forbids inline style attributes. */
-  router.get('/categories.css', (_req, res) => {
-    const rules = repo
-      .listCategories({ includeArchived: true })
-      .filter((c) => COLOR_RE.test(c.color))
-      .map((c) => `.cat-${c.id}{--cat:${c.color}}`);
-    PALETTE.forEach((hex, i) => rules.push(`.pc-${i}{--cat:${hex}}`));
-    res.type('text/css').send(rules.join('\n'));
+  /**
+   * Per-category colours as classes. Only colours (no names, no money): with the current v it
+   * may be kept by this browser for a year (private: never by a shared cache); without v, or
+   * with an old one, it stays no-store like every signed-in response.
+   */
+  router.get('/categories.css', (req, res) => {
+    const css = categoriesCss(repo);
+    if (req.query['v'] === shortHash(css)) res.set('Cache-Control', 'private, max-age=31536000, immutable');
+    res.type('text/css').send(css);
   });
 
   router.get('/categories', (_req, res) => {

@@ -161,7 +161,7 @@ export function budgetsRouter(ctx: RouteCtx): Router {
     if (action === 'clear') {
       repo.clearBudget(categoryId, month);
     } else {
-      const cents = parseAmount(limit);
+      const cents = parseAmount(limit, ctx.prefs().currency);
       if (cents === null) {
         const r = rowOr404(res, month, categoryId) ?? present({
           categoryId, name: cat.name, color: cat.color, archived: cat.archived, spentCents: 0, limitCents: null,

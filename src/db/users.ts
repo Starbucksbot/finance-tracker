@@ -170,8 +170,15 @@ export function createAuthRepo(db: Db) {
       ).run(sid, data, expiresMs);
     },
 
-    touchSession(sid: string, expiresMs: number): void {
-      db.prepare('UPDATE sessions SET expires = ? WHERE sid = ?').run(expiresMs, sid);
+    /**
+     * Pushes a session's stored expiry out to `expiresMs`, but only when that moves it by more
+     * than `slackMs`: rolling sessions touch on every request, and this way most page views
+     * write nothing. The stored expiry stays at most `slackMs` short of the cookie's. True if
+     * it was written.
+     */
+    touchSession(sid: string, expiresMs: number, slackMs = 0): boolean {
+      return db.prepare('UPDATE sessions SET expires = ? WHERE sid = ? AND expires < ?')
+        .run(expiresMs, sid, expiresMs - slackMs).changes > 0;
     },
 
     destroySession(sid: string): void {

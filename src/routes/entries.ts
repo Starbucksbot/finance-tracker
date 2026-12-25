@@ -7,6 +7,7 @@ import { dayLabel, isDate, monthLabel, nextMonth, prevMonth, shiftDay, shortDate
 import { createUndoSigner } from '../undo.js';
 import { isHtmx, notFound, renderError, renderSheet, safeBack, sheetFail, type RouteCtx } from './ctx.js';
 import { body, moneyField, str, strs } from './form.js';
+import { homeMonthOf, sendHomeSaved } from './overview.js';
 
 /** Category chips and favorites look this far back. */
 const USAGE_DAYS = 90;
@@ -26,9 +27,10 @@ const MSG = {
 } as const;
 type Field = keyof typeof MSG;
 
-const entrySchema = z.object({
+/** `currency`: the person's own (a lone "1,234" is refused in euros). */
+const entrySchema = (currency: string) => z.object({
   type: z.enum(['expense', 'refund', 'income']),
-  amount: moneyField(parseAmount, 'bad amount'),
+  amount: moneyField((s) => parseAmount(s, currency), 'bad amount'),
   date: z.string().refine(isDate),
   categoryId: z.coerce.number().int().positive(),
   note: z.string().trim().max(200).default(''),
@@ -39,7 +41,7 @@ const entrySchema = z.object({
 });
 
 /** A split: the same fields without the one category (each part has its own). */
-const splitSchema = entrySchema.omit({ categoryId: true });
+const splitSchema = (currency: string) => entrySchema(currency).omit({ categoryId: true });
 
 export interface FormValues {
   type: string;
@@ -256,8 +258,9 @@ export function entriesRouter(ctx: RouteCtx): Router {
   /**
    * After a save, delete or undo. A plain browser goes back where it came from (303). htmx:
    * the sheet closes and a toast says what happened. On the Entries page (no `back`, or a back
-   * to /entries) the list is swapped for the entry's month, as before; any other page reloads
-   * its own numbers because it listens for CHANGED.
+   * to /entries) the list is swapped for the entry's month, as before; on Home (a back to '/')
+   * Home's view comes back with the toast in the same response; any other page reloads its own
+   * numbers because it listens for CHANGED.
    */
   const finish = (req: Request, res: Response, toast: Record<string, unknown>, month: Month, back: string | null): void => {
     if (!isHtmx(req)) {
@@ -272,6 +275,11 @@ export function entriesRouter(ctx: RouteCtx): Router {
         'HX-Replace-Url': `/entries?month=${month}`,
       });
       res.render('partials/entries-saved', { ...viewLocals(month), toast: { back, ...toast } });
+      return;
+    }
+    const homeMonth = homeMonthOf(ctx, back);
+    if (homeMonth !== null) {
+      sendHomeSaved(ctx, res, homeMonth, { back, ...toast }, back ?? '/');
       return;
     }
     res.set({
@@ -331,7 +339,7 @@ export function entriesRouter(ctx: RouteCtx): Router {
   const parse = (req: Request, res: Response, month: Month, entryId?: number) => {
     const values = readValues(body(req));
     const errors: Partial<Record<Field, string>> = {};
-    const parsed = entrySchema.safeParse(values);
+    const parsed = entrySchema(ctx.prefs().currency).safeParse(values);
     let accountId: number | null | undefined;
     if (!parsed.success) {
       collect(parsed.error.issues, errors);
@@ -371,7 +379,7 @@ export function entriesRouter(ctx: RouteCtx): Router {
   const parseSplit = (req: Request, res: Response, month: Month) => {
     const values = readValues(body(req));
     const errors: Partial<Record<Field, string>> = {};
-    const parsed = splitSchema.safeParse(values);
+    const parsed = splitSchema(ctx.prefs().currency).safeParse(values);
     if (!parsed.success) collect(parsed.error.issues, errors);
     // (shown with the split rows: Repeat is hidden while splitting)
     else if (parsed.data.repeat !== '' && parsed.data.repeat !== 'never') errors.split = "A split can't repeat. Add it without splitting to make it repeat.";
@@ -392,7 +400,7 @@ export function entriesRouter(ctx: RouteCtx): Router {
       for (const [i, r] of rows.entries()) {
         // An empty last part takes what's left (the form shows it as that box's placeholder).
         const rest = parsed.success ? parsed.data.amount - parts.reduce((t, p) => t + p.amountCents, 0) : 0;
-        const cents = r.amount === '' && i === rows.length - 1 && rest > 0 ? rest : parseAmount(r.amount);
+        const cents = r.amount === '' && i === rows.length - 1 && rest > 0 ? rest : parseAmount(r.amount, ctx.prefs().currency);
         const cat = /^\d{1,15}$/.test(r.cat) ? repo.getCategory(Number(r.cat)) : undefined;
         if (!cat || cat.archived) errors.split = `Part ${i + 1}: pick a category.`;
         else if (parsed.success && cat.kind !== parsed.data.type) errors.split = `Part ${i + 1}: ${wrongKind(cat.kind)}`;

@@ -106,6 +106,9 @@ export async function verifyLogin(repo: AuthRepo, username: unknown, password: u
 
 // ---------- session store (SQLite, via repo) ----------
 
+/** How far the stored session expiry may lag the cookie's before a touch writes it. */
+export const TOUCH_SLACK_MS = 24 * 60 * 60 * 1000;
+
 class SqliteSessionStore extends session.Store {
   private timer: NodeJS.Timeout;
 
@@ -143,9 +146,14 @@ class SqliteSessionStore extends session.Store {
     }
   }
 
+  /**
+   * Rolling sessions touch on every request. The stored expiry is only written when it moves by
+   * more than a day, so page views are pure reads; the cookie still rolls every time, and the
+   * stored one is never more than a day short of it (30 days unused can end up to a day sooner).
+   */
   override touch(sid: string, sess: session.SessionData, cb?: (err?: unknown) => void): void {
     try {
-      this.repo.touchSession(sid, this.expiry(sess));
+      this.repo.touchSession(sid, this.expiry(sess), TOUCH_SLACK_MS);
       cb?.();
     } catch (err) {
       cb?.(err);

@@ -231,7 +231,7 @@ describe('Pay from the Money list', () => {
     const visa = acct(h.repo, { name: 'Visa', kind: 'card', openingCents: 50_000 });
     const done = acct(h.repo, { name: 'Done card', kind: 'card', openingCents: 0 });
     const html = (await h.me.get('/savings')).text;
-    expect(html).toContain(`<a class="btn btn-secondary debt-pay" href="/savings/debts/${visa}/pay" hx-get="/savings/debts/${visa}/pay" hx-target="#sheet-body" aria-label="Pay Visa">Pay</a>`);
+    expect(html).toContain(`<a class="btn btn-secondary debt-pay" href="/savings/debts/${visa}/pay" hx-get="/savings/debts/${visa}/pay" hx-target="#sheet-body" data-sheet-title="Pay Visa" aria-label="Pay Visa">Pay</a>`);
     expect(html).not.toContain(`/savings/debts/${done}/pay`);
   });
 
@@ -266,7 +266,7 @@ describe('a card opened from Home', () => {
     expect((await h.me.get(`/savings/debts/${visa}?from=home`)).status).toBe(200);
   });
 
-  it('a payment saved there (htmx) closes the sheet and reloads Home, not the Money view', async () => {
+  it('a payment saved there (htmx) closes the sheet and sends Home back with a toast, not the Money view', async () => {
     const h = await app('2026-12-17T12:00:00Z');
     const visa = acct(h.repo, { name: 'Visa', kind: 'card', openingCents: 50_000, planCents: 20_000 });
     const form = (await h.me.get(`/savings/debts/${visa}/pay?from=home`, true)).text;
@@ -274,12 +274,17 @@ describe('a card opened from Home', () => {
     expect(form).toContain(`href="/savings/debts/${visa}?from=home" data-close-sheet`);
     const res = await h.me.post(`/savings/debts/${visa}/pay?from=home`, { amount: '200', date: TODAY, from: '', note: '' }, true);
     expect(res.status).toBe(200);
-    expect(JSON.parse(res.headers['hx-trigger'] as string)).toEqual({ entriesChanged: true, closeSheet: true });
-    expect(res.headers['hx-reswap']).toBe('none');
-    expect(res.text).toBe('');
+    // one round trip: Home's view and the toast come back together (no follow-up GET of Home)
+    expect(res.headers['hx-trigger']).toBe('closeSheet');
+    expect(res.headers['hx-retarget']).toBe('#home-view');
+    expect(res.headers['hx-reswap']).toBe('outerHTML');
+    expect(res.text).toContain('<div id="home-view">');
+    expect(res.text).not.toContain('<html');
+    expect(res.text).not.toContain('savings-view');
+    expect(res.text).toMatch(/Visa<\/span><b>\$300\.00<\/b>/);
+    expect(res.text).toContain('<div id="toast" hx-swap-oob="innerHTML">');
+    expect(res.text).toContain('Paid $200.00 to Visa · $300.00 still owed');
     expect(bal(h.repo, visa)).toBe(30_000);
-    // Home's refresher shows the new amount
-    expect((await h.me.get('/')).text).toMatch(/Visa<\/span><b>\$300\.00<\/b>/);
   });
 
   it('a payment that doesn\'t save stays in the sheet, still from Home', async () => {
@@ -306,8 +311,10 @@ describe('a card opened from Home', () => {
     const home = async (url: string, body: Record<string, string>) => {
       const res = await h.me.post(`${url}?from=home`, body, true);
       expect(res.status).toBe(200);
-      expect(res.headers['hx-reswap']).toBe('none');
-      expect(JSON.parse(res.headers['hx-trigger'] as string)).toMatchObject({ entriesChanged: true, closeSheet: true });
+      expect(res.headers['hx-trigger']).toBe('closeSheet');
+      expect([res.headers['hx-retarget'], res.headers['hx-reswap']]).toEqual(['#home-view', 'outerHTML']);
+      expect(res.text).toContain('<div id="home-view">');
+      expect(res.text).toContain('<div id="toast" hx-swap-oob="innerHTML">');
     };
     for (const p of ['interest', 'edit', 'goal']) {
       const html = (await h.me.get(`/savings/debts/${visa}/${p}?from=home`, true)).text;

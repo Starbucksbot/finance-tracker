@@ -237,6 +237,25 @@ interface AccountRow {
 }
 
 /**
+ * What one request knows beyond who is signed in (app.ts keeps it in the request's
+ * AsyncLocalStorage store and hangs a getter on the repo's `uid` function as `scope`, so
+ * createRepo needs no new argument). Outside a request (the notifier, tools, tests) there is none.
+ */
+export interface RequestScope {
+  /**
+   * Page views (GET/HEAD) only: results already read in this request, filled after any catch-up
+   * writes (interest) they depend on. null on every write request, so a write never sees a
+   * remembered balance.
+   */
+  reads: Map<string, unknown> | null;
+  /** Badges were brought up to date during this request (habits.ts badgesBeforeCelebrating). */
+  badgesChecked: boolean;
+}
+export type ScopedUid = Uid & { scope?: () => RequestScope | undefined };
+/** The current request's scope, if `uid` carries one and a request is running. */
+export const requestScope = (uid: Uid): RequestScope | undefined => (uid as ScopedUid).scope?.();
+
+/**
  * Money methods of a person's repo. Every query is limited to `uid()`.
  *
  * Interest is added lazily: every method that reads a balance or changes one calls
@@ -407,14 +426,32 @@ export function moneyMethods(db: Db, uid: Uid) {
      */
     listAccounts(today: string, opts: { includeArchived?: boolean } = {}): MoneyAccount[] {
       self.accrueInterest(today);
-      const rows = db.prepare(
+      const read = (includeArchived: boolean): AccountRow[] => db.prepare(
         `SELECT a.id, a.name, a.kind, a.color, a.archived, a.opening_cents, a.apr_bp, a.plan_cents,
                 a.min_cents, a.due_day, substr(a.created_at, 1, 10) AS added_on, ${BALANCE_SQL} AS balance
          FROM accounts a WHERE a.user_id = ? AND (? OR a.archived = 0)
          ORDER BY CASE a.kind WHEN 'checking' THEN 0 WHEN 'savings' THEN 1 WHEN 'investment' THEN 2
                               WHEN 'card' THEN 3 ELSE 4 END,
                   a.name COLLATE NOCASE`,
-      ).all(nextDay(today), uid(), opts.includeArchived ? 1 : 0) as AccountRow[];
+      ).all(nextDay(today), uid(), includeArchived ? 1 : 0) as AccountRow[];
+      // A page view reads the balances several times (savings, cards & loans, goals…): sum the
+      // history once per request. Filled only after accrueInterest above, never on a write
+      // request or inside a transaction. Every row is kept (archived too) and the open ones are
+      // picked out of the same ordered list, so both listings are what the query gives.
+      const reads = db.inTransaction ? null : (requestScope(uid)?.reads ?? null);
+      let rows: AccountRow[];
+      if (reads) {
+        const key = `accounts:${uid()}:${today}`;
+        let all = reads.get(key) as AccountRow[] | undefined;
+        if (!all) {
+          all = read(true);
+          reads.set(key, all);
+        }
+        rows = opts.includeArchived ? all : all.filter((r) => r.archived === 0);
+      } else {
+        rows = read(opts.includeArchived ?? false);
+      }
+      // fresh objects every call: a caller changing one can't change what the next one reads
       return rows.map((r) => toAccount(r, today.slice(0, 7)));
     },
 
@@ -860,8 +897,10 @@ export function moneyMethods(db: Db, uid: Uid) {
                   SUM(CASE WHEN e.kind = 'interest' AND e.account_id = d.id AND e.date >= ? AND e.date < ? THEN e.amount_cents ELSE 0 END) AS interest,
                   SUM(CASE WHEN e.kind = 'payment' AND e.to_account_id = d.id AND e.date >= ? AND e.date < ? THEN e.amount_cents ELSE 0 END) AS paid
            FROM accounts d JOIN entries e ON (e.account_id = d.id OR e.to_account_id = d.id) AND e.user_id = d.user_id
+                AND e.date >= ? AND e.date < ?
            WHERE d.user_id = ? AND d.kind IN ('card','loan') GROUP BY d.id`,
-        ).all(`${year}-01-01`, nextDay(today), monthStart(month), nextDay(today), uid()) as Array<{ id: number; interest: number; paid: number }>)
+          // only this year's entries are joined: both windows above (this year, this month) sit inside it
+        ).all(`${year}-01-01`, nextDay(today), monthStart(month), nextDay(today), `${year}-01-01`, nextDay(today), uid()) as Array<{ id: number; interest: number; paid: number }>)
           .map((r) => [r.id, r]),
       );
       const dates = new Map<number, string[]>();

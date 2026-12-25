@@ -26,8 +26,17 @@ import { isDate } from './months.js';
 
 /** At most this many data rows per file (the client checks too). */
 export const MAX_IMPORT_ROWS = 5000;
-/** A 2 MB file is at most ~2 M characters; anything over this is refused before parsing. */
+/**
+ * Anything longer than this many characters (~3 MB of plain text) is refused before parsing. The
+ * phone stops files over 2 MB first; this is the server's own limit.
+ */
 export const MAX_IMPORT_CHARS = 3_000_000;
+/**
+ * The size limit as people read it. The phone refuses files over 2 MB (MAX_FILE_BYTES in
+ * routes/import.ts) and every message says so; the extra character room above only covers text
+ * that grew when it was decoded, so it is not a second, larger limit to tell anyone about.
+ */
+export const MAX_IMPORT_LABEL = '2 MB';
 /** Descriptions are stored as entry notes, which hold at most 200 characters. */
 export const MAX_DESCRIPTION = 200;
 /** category_rules.pattern is 1–60 characters. */
@@ -66,10 +75,21 @@ export interface ParsedCsv {
 
 const stripBom = (text: string): string => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
 
+const QUOTE = 0x22;
+const CR = 0x0d;
+const LF = 0x0a;
+const SPACE = 0x20;
+
+/**
+ * RFC 4180 split. Runs of ordinary characters are copied with one `slice` each (never one
+ * character at a time: a 2 MB file built char by char costs tens of MB of heap).
+ */
 function parse(src: string, delimiter: Delimiter, maxRows = Infinity): ParsedCsv {
   const rows: CsvRow[] = [];
+  const delim = delimiter.charCodeAt(0);
   let cells: string[] = [];
   let cell = '';
+  let blank = true; // cell holds only spaces (a quote may still open the field)
   let line = 1;
   let rowLine = 1;
   let inQuotes = false;
@@ -78,51 +98,75 @@ function parse(src: string, delimiter: Delimiter, maxRows = Infinity): ParsedCsv
   const n = src.length;
   let i = 0;
   while (i < n && rows.length < maxRows) {
-    const c = src[i];
+    const c = src.charCodeAt(i);
     if (inQuotes) {
-      if (c === '"') {
-        if (src[i + 1] === '"') {
+      if (c === QUOTE) {
+        if (src.charCodeAt(i + 1) === QUOTE) {
           cell += '"';
           i += 2;
         } else {
           inQuotes = false;
           i++;
         }
-      } else if (c === '\r' || c === '\n') {
-        if (c === '\r' && src[i + 1] === '\n') i++;
+      } else if (c === CR || c === LF) {
+        if (c === CR && src.charCodeAt(i + 1) === LF) i++;
         cell += '\n';
         line++;
         i++;
       } else {
-        cell += c;
-        i++;
+        let j = i + 1;
+        while (j < n) {
+          const d = src.charCodeAt(j);
+          if (d === QUOTE || d === CR || d === LF) break;
+          j++;
+        }
+        cell += src.slice(i, j);
+        i = j;
       }
       continue;
     }
-    if (c === '"' && !quoted && /^[ ]*$/.test(cell)) {
+    if (c === QUOTE && !quoted && blank) {
       cell = '';
       inQuotes = true;
       quoted = true;
+      blank = false;
       quoteLine = line;
       i++;
-    } else if (c === delimiter) {
+    } else if (c === delim) {
       cells.push(cell);
       cell = '';
+      blank = true;
       quoted = false;
       i++;
-    } else if (c === '\r' || c === '\n') {
-      if (c === '\r' && src[i + 1] === '\n') i++;
+    } else if (c === CR || c === LF) {
+      if (c === CR && src.charCodeAt(i + 1) === LF) i++;
       i++;
       cells.push(cell);
       rows.push({ line: rowLine, cells });
       cells = [];
       cell = '';
+      blank = true;
       quoted = false;
       line++;
       rowLine = line;
     } else {
-      cell += c;
-      i++;
+      // a literal run up to the next delimiter, quote or line end
+      let j = i + 1;
+      while (j < n) {
+        const d = src.charCodeAt(j);
+        if (d === delim || d === QUOTE || d === CR || d === LF) break;
+        j++;
+      }
+      if (blank) {
+        for (let k = i; k < j; k++) {
+          if (src.charCodeAt(k) !== SPACE) {
+            blank = false;
+            break;
+          }
+        }
+      }
+      cell += src.slice(i, j);
+      i = j;
     }
   }
   if (inQuotes) return { delimiter, rows, unterminatedQuoteLine: quoteLine };
@@ -862,8 +906,19 @@ function fail(base: Omit<Analysis, 'rows' | 'errors' | 'needsMapping'>, error: s
   return { ...base, needsMapping, rows: [], errors: [error] };
 }
 
-/** Read a bank CSV export into importable rows. Pure: same input, same output. */
-export function analyse(text: string, opts: AnalyseOptions): Analysis {
+/**
+ * The file split into rows, once per request: pass the result to `analyse` (and `readFile` in the
+ * route) so a file is not parsed again for every reading. Null when the text is over the limit.
+ */
+export function parseImport(text: string): ParsedCsv | null {
+  return text.length > MAX_IMPORT_CHARS ? null : parseCsvText(text);
+}
+
+/**
+ * Read a bank CSV export into importable rows. Pure: same input, same output. `parsed` is
+ * `parseImport(text)` when the caller already has it (it must come from this same text).
+ */
+export function analyse(text: string, opts: AnalyseOptions, parsed?: ParsedCsv): Analysis {
   const empty = {
     delimiter: ',' as Delimiter,
     headerLine: null,
@@ -876,9 +931,9 @@ export function analyse(text: string, opts: AnalyseOptions): Analysis {
     spendingSign: opts.spendingSign ?? ('negative' as SpendingSign),
     askSign: false,
   };
-  if (text.length > MAX_IMPORT_CHARS) return fail(empty, 'The file is too big (2 MB at most).');
+  if (text.length > MAX_IMPORT_CHARS) return fail(empty, `The file is too big (${MAX_IMPORT_LABEL} at most).`);
 
-  const parsed = parseCsvText(text);
+  parsed ??= parseCsvText(text);
   const errors: string[] = [];
   if (parsed.unterminatedQuoteLine !== null) {
     errors.push(

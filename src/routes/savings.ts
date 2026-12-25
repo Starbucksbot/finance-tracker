@@ -35,16 +35,18 @@ type Errors = FieldErrors;
 
 const name = z.string().trim().min(1).max(40);
 const note = z.string().trim().max(200);
-const newAccountSchema = z.object({ kind: z.enum(['savings', 'investment']), name, balance: moneyField(parseBalance), rate: rateField });
+// `currency`: the person's own (a lone "1,234" is refused in euros).
+const newAccountSchema = (currency: string) =>
+  z.object({ kind: z.enum(['savings', 'investment']), name, balance: moneyField((s) => parseBalance(s, currency)), rate: rateField });
 const editAccountSchema = z.object({ name, rate: rateField });
-const moveSchema = z.object({ amount: moneyField(parseAmount), date: z.string().refine(isDate), note });
+const moveSchema = (currency: string) => z.object({ amount: moneyField((s) => parseAmount(s, currency)), date: z.string().refine(isDate), note });
 /** Add money can repeat ('' = not sent = never). */
-const addSchema = moveSchema.extend({ repeat: z.enum(['', 'never', 'monthly', 'weekly', 'biweekly']) });
-const balanceSchema = z.object({ balance: moneyField(parseBalance), date: z.string().refine(isDate), note });
-const goalSchema = z.object({
+const addSchema = (currency: string) => moveSchema(currency).extend({ repeat: z.enum(['', 'never', 'monthly', 'weekly', 'biweekly']) });
+const balanceSchema = (currency: string) => z.object({ balance: moneyField((s) => parseBalance(s, currency)), date: z.string().refine(isDate), note });
+const goalSchema = (currency: string) => z.object({
   name: z.string().trim().max(40),
   accountId: z.coerce.number().int().positive(),
-  target: moneyField(parseBalance).refine((c) => c > 0),
+  target: moneyField((s) => parseBalance(s, currency)).refine((c) => c > 0),
   byMonth: z.string().refine((s) => s === '' || isMonth(s)),
 });
 
@@ -158,7 +160,7 @@ export function savingsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
     const b = body(req);
     const values = { kind: str(b['kind']), name: str(b['name']), balance: str(b['balance']), rate: str(b['rate']) };
     // Investments have no rate: whatever the hidden field held is ignored.
-    const p = newAccountSchema.safeParse(values.kind === 'investment' ? { ...values, rate: '' } : values);
+    const p = newAccountSchema(ctx.prefs().currency).safeParse(values.kind === 'investment' ? { ...values, rate: '' } : values);
     if (!p.success) return sheetFail(req, res, 'saving-account-form', accountForm(values, errorsFrom(p.error.issues)));
     const r = repo.createAccount(
       { kind: p.data.kind, name: p.data.name, openingCents: p.data.balance, aprBp: p.data.rate },
@@ -271,7 +273,7 @@ export function savingsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
       if (!a || a.archived) return a && notFound(res, 'account');
       const b = body(req);
       const values = { amount: str(b['amount']), date: str(b['date']), note: str(b['note']), repeat: dir === 'add' ? str(b['repeat']) : '' };
-      const p = addSchema.safeParse(values);
+      const p = addSchema(ctx.prefs().currency).safeParse(values);
       if (!p.success) return sheetFail(req, res, 'saving-move-form', moveForm(a, dir, values, errorsFrom(p.error.issues)));
       const input = { accountId: a.id, amountCents: p.data.amount, date: p.data.date, note: p.data.note };
       const r = dir === 'add' ? repo.recordDeposit(input, ctx.today()) : repo.recordWithdrawal(input, ctx.today());
@@ -333,7 +335,7 @@ export function savingsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
     const { m, a } = found;
     const b = body(req);
     const values = { amount: str(b['amount']), date: str(b['date']), note: str(b['note']), repeat: '' };
-    const p = moveSchema.safeParse(values);
+    const p = moveSchema(ctx.prefs().currency).safeParse(values);
     if (!p.success) return sheetFail(req, res, 'saving-move-form', moveForm(a, dirOf(m), values, errorsFrom(p.error.issues), m));
     const r = repo.updateMove(m.id, { amountCents: p.data.amount, date: p.data.date, note: p.data.note }, ctx.today());
     if (!r.ok) {
@@ -393,7 +395,7 @@ export function savingsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
     if (!a || a.archived) return a && notFound(res, 'account');
     const b = body(req);
     const values = { balance: str(b['balance']), date: str(b['date']), note: str(b['note']) };
-    const p = balanceSchema.safeParse(values);
+    const p = balanceSchema(ctx.prefs().currency).safeParse(values);
     if (!p.success) return sheetFail(req, res, 'saving-balance-form', balanceForm(a, values, errorsFrom(p.error.issues)));
     const r = repo.setBalance({ accountId: a.id, balanceCents: p.data.balance, date: p.data.date, note: p.data.note }, ctx.today());
     if (!r.ok) {
@@ -433,7 +435,7 @@ export function savingsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
   router.post('/savings/goals', (req, res) => {
     const b = body(req);
     const values = { name: str(b['name']), accountId: str(b['accountId']), target: str(b['target']), byMonth: str(b['byMonth']) };
-    const p = goalSchema.safeParse(values);
+    const p = goalSchema(ctx.prefs().currency).safeParse(values);
     if (!p.success) return sheetFail(req, res, 'goal-form', goalForm(values, errorsFrom(p.error.issues, { name: 'goalName' })));
     const acct = repo.getAccount(p.data.accountId, ctx.today());
     if (!acct || !isSaving(acct.kind) || acct.archived) return sheetFail(req, res, 'goal-form', goalForm(values, { accountId: MSG.accountId }));
@@ -459,7 +461,7 @@ export function savingsRouter(ctx: RouteCtx, household: HouseholdRepo): Router {
     const b = body(req);
     // The account can't change on an existing goal (its progress is measured from when it was set).
     const values = { name: str(b['name']), accountId: String(g.accountId), target: str(b['target']), byMonth: str(b['byMonth']) };
-    const p = goalSchema.safeParse(values);
+    const p = goalSchema(ctx.prefs().currency).safeParse(values);
     if (!p.success) return sheetFail(req, res, 'goal-form', goalForm(values, errorsFrom(p.error.issues, { name: 'goalName' }), g));
     const r = repo.updateGoal(g.id, { name: p.data.name, targetCents: p.data.target, byMonth: p.data.byMonth || null });
     if (!r.ok) return sheetFail(req, res, 'goal-form', goalForm(values, { target: MSG.target }, g));

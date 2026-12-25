@@ -3,7 +3,7 @@
     their total; a part on its own shows a "Split" tag. %>
 <% const rowOf = function (e, tagged) { %>
   <% const href = '/entries/' + e.id + '/edit?' + editQuery; %>
-  <a class="row" href="<%= href %>" hx-get="<%= href %>" hx-target="#sheet-body">
+  <a class="row" href="<%= href %>" hx-get="<%= href %>" hx-target="#sheet-body" data-sheet-title="Edit entry">
     <span class="av cat-<%= e.categoryId %>" aria-hidden="true"><%= Array.from(e.categoryName)[0].toUpperCase() %></span>
     <span class="row-text">
       <strong><%= e.categoryName %><% if (e.recurringId) { %><%- include('repeat-icon') %><% } %><% if (tagged) { %> <span class="split-tag">Split</span><% } %><% if (e.categoryKind === 'refund') { %> <span class="split-tag">Refund</span><% } %></strong>

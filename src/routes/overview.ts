@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { currencySymbol } from '../money.js';
 import { lastDayOf, monthLabel, monthName, monthStart, monthShort, nextMonth, prevMonth, shiftDay, type Month } from '../months.js';
 import { PACE_H, PACE_PAD, PACE_W, paceChart } from '../pace.js';
@@ -160,84 +160,108 @@ function heroBadge(ctx: RouteCtx, view: ReturnType<typeof paceView>): { text: st
   return b ? { text: `${b.text}${view.chart.today !== null ? ' this month' : ''}`, cls: b.cls } : null;
 }
 
-export function overviewRouter(ctx: RouteCtx): Router {
+/**
+ * Everything views/partials/home-view.ejs needs for `month`: the Home page itself, and a save
+ * made in a sheet over Home (entries, cards and loans), which sends the view back in the same
+ * response (views/partials/home-saved.ejs) instead of making Home fetch itself again.
+ * Building it marks goal milestones as celebrated (they show once), as loading Home does.
+ */
+export function homeLocals(ctx: RouteCtx, month: Month): Record<string, unknown> {
   const { repo } = ctx;
+  const spend = repo.spendingByCategory(month);
+  const total = spend.reduce((sum, s) => sum + s.cents, 0);
+  // Newest first; the year shows only where it differs from the month on screen.
+  const series = repo.spendingSeries(month, 12).reverse();
+  const year = month.slice(0, 4);
+  // The daily amount, what's coming up, cards and savings are about today: the current month only.
+  const current = month === ctx.thisMonth();
+  const totals = repo.monthTotals(month);
+  const charts = [
+    paceView(ctx, month, 'this', current ? 'This month' : monthName(month)),
+    paceView(ctx, prevMonth(month), 'last', current ? 'Last month' : monthName(prevMonth(month))),
+  ];
+  const main = charts[0] as ReturnType<typeof paceView>;
+  let hero: HomeHero;
+  if (current) hero = dailyCard(ctx);
+  else {
+    const net = totals.netCents;
+    hero = {
+      kind: 'month',
+      label: `Left over in ${monthName(month)}`,
+      amount: `${net > 0 ? '+' : net < 0 ? '−' : ''}${ctx.money(Math.abs(net))}`,
+      negative: net < 0,
+      detail: `${ctx.money(totals.incomeCents)} came in and ${ctx.money(totals.spentCents)} went out.`,
+    };
+  }
+  let money: Record<string, unknown> = { debts: [], owedCents: 0, savings: null };
+  if (current) {
+    const today = ctx.today();
+    const goals = repo.listGoals(today);
+    const { debts, owedCents } = debtsLocals(ctx, goals);
+    const o = repo.savingsOverview(today);
+    const goal = goals.find((g) => g.kind === 'save' && g.progress.status !== 'done') ?? goals.find((g) => g.kind === 'save') ?? null;
+    money = {
+      debts,
+      owedCents,
+      savings: o.accounts.length ? { totalCents: o.totalCents, goal, pct: goal ? Math.round(goal.progress.pct * 100) : 0 } : null,
+    };
+  }
+  return {
+    month,
+    current,
+    monthTitle: monthLabel(month),
+    monthName: monthName(month),
+    prev: prevMonth(month),
+    next: nextMonth(month),
+    totals,
+    // Left over is income − spending; what went into savings came out of it (shown under it)
+    savedCents: repo.savedInMonth(month),
+    hero,
+    badge: heroBadge(ctx, main),
+    charts,
+    W: PACE_W,
+    H: PACE_H,
+    PAD: PACE_PAD,
+    ...money,
+    spend: spend.map((s) => {
+      const percent = total ? Math.round((s.cents / total) * 100) : 0;
+      // Real spending never shows as "0%", and always gets a sliver of bar.
+      return { ...s, href: categorySearchHref(s.categoryId, monthStart(month), lastDayOf(month), 'home'), percent, bar: s.cents > 0 ? Math.max(percent, 1) : 0, percentLabel: percent === 0 && s.cents > 0 ? '<1%' : `${percent}%` };
+    }),
+    series: series.map((p) => ({
+      ...p,
+      label: p.month.slice(0, 4) === year ? monthShort(p.month) : `${monthShort(p.month)} ${p.month.slice(0, 4)}`,
+    })),
+    // <progress> needs max > 0 even when nothing was spent all year.
+    seriesMax: Math.max(1, ...series.map((p) => p.cents)),
+    ...homeHabits(ctx),
+    coming: current ? comingUp(ctx) : null,
+    challenges: current ? homeChallenges(ctx) : [],
+  };
+}
+
+/** Where a sheet save lands on Home: `back` like '/' or '/?month=2026-02', else null (not Home). */
+export function homeMonthOf(ctx: RouteCtx, back: string | null): Month | null {
+  const m = back === null ? null : /^\/(?:\?(.*))?$/.exec(back);
+  if (!m) return null;
+  return ctx.monthOr(new URLSearchParams(m[1] ?? '').get('month'));
+}
+
+/**
+ * htmx answer to a save made in a sheet over Home: the sheet closes (HX-Trigger), Home's view
+ * for `month` is swapped in for #home-view and the toast shows, all in this one response.
+ * `here`: Home's own address (the "Nothing spent today" form goes back to it), not this POST's.
+ */
+export function sendHomeSaved(ctx: RouteCtx, res: Response, month: Month, toast: Record<string, unknown>, here = '/'): void {
+  res.set({ 'HX-Trigger': 'closeSheet', 'HX-Retarget': '#home-view', 'HX-Reswap': 'outerHTML' });
+  res.render('partials/home-saved', { ...homeLocals(ctx, month), here, toast });
+}
+
+export function overviewRouter(ctx: RouteCtx): Router {
   const router = Router();
 
   router.get('/', (req, res) => {
-    const month = ctx.monthOr(req.query['month']);
-    const spend = repo.spendingByCategory(month);
-    const total = spend.reduce((sum, s) => sum + s.cents, 0);
-    // Newest first; the year shows only where it differs from the month on screen.
-    const series = repo.spendingSeries(month, 12).reverse();
-    const year = month.slice(0, 4);
-    // The daily amount, what's coming up, cards and savings are about today: the current month only.
-    const current = month === ctx.thisMonth();
-    const totals = repo.monthTotals(month);
-    const charts = [
-      paceView(ctx, month, 'this', current ? 'This month' : monthName(month)),
-      paceView(ctx, prevMonth(month), 'last', current ? 'Last month' : monthName(prevMonth(month))),
-    ];
-    const main = charts[0] as ReturnType<typeof paceView>;
-    let hero: HomeHero;
-    if (current) hero = dailyCard(ctx);
-    else {
-      const net = totals.netCents;
-      hero = {
-        kind: 'month',
-        label: `Left over in ${monthName(month)}`,
-        amount: `${net > 0 ? '+' : net < 0 ? '−' : ''}${ctx.money(Math.abs(net))}`,
-        negative: net < 0,
-        detail: `${ctx.money(totals.incomeCents)} came in and ${ctx.money(totals.spentCents)} went out.`,
-      };
-    }
-    let money: Record<string, unknown> = { debts: [], owedCents: 0, savings: null };
-    if (current) {
-      const today = ctx.today();
-      const goals = repo.listGoals(today);
-      const { debts, owedCents } = debtsLocals(ctx, goals);
-      const o = repo.savingsOverview(today);
-      const goal = goals.find((g) => g.kind === 'save' && g.progress.status !== 'done') ?? goals.find((g) => g.kind === 'save') ?? null;
-      money = {
-        debts,
-        owedCents,
-        savings: o.accounts.length ? { totalCents: o.totalCents, goal, pct: goal ? Math.round(goal.progress.pct * 100) : 0 } : null,
-      };
-    }
-    res.render('home', {
-      title: 'Overview',
-      tab: 'overview',
-      month,
-      current,
-      monthTitle: monthLabel(month),
-      monthName: monthName(month),
-      prev: prevMonth(month),
-      next: nextMonth(month),
-      totals,
-      // Left over is income − spending; what went into savings came out of it (shown under it)
-      savedCents: repo.savedInMonth(month),
-      hero,
-      badge: heroBadge(ctx, main),
-      charts,
-      W: PACE_W,
-      H: PACE_H,
-      PAD: PACE_PAD,
-      ...money,
-      spend: spend.map((s) => {
-        const percent = total ? Math.round((s.cents / total) * 100) : 0;
-        // Real spending never shows as "0%", and always gets a sliver of bar.
-        return { ...s, href: categorySearchHref(s.categoryId, monthStart(month), lastDayOf(month), 'home'), percent, bar: s.cents > 0 ? Math.max(percent, 1) : 0, percentLabel: percent === 0 && s.cents > 0 ? '<1%' : `${percent}%` };
-      }),
-      series: series.map((p) => ({
-        ...p,
-        label: p.month.slice(0, 4) === year ? monthShort(p.month) : `${monthShort(p.month)} ${p.month.slice(0, 4)}`,
-      })),
-      // <progress> needs max > 0 even when nothing was spent all year.
-      seriesMax: Math.max(1, ...series.map((p) => p.cents)),
-      ...homeHabits(ctx),
-      coming: current ? comingUp(ctx) : null,
-      challenges: current ? homeChallenges(ctx) : [],
-    });
+    res.render('home', { title: 'Overview', tab: 'overview', ...homeLocals(ctx, ctx.monthOr(req.query['month'])) });
   });
 
   return router;

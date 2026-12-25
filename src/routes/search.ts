@@ -47,9 +47,10 @@ function backOf(v: SearchValues): { href: string; label: string; tab: string } {
   }
 }
 
-const optAmount = z.string().trim().transform((s, c) => {
+/** `currency`: the person's own (a lone "1,234" is refused in euros). */
+const optAmount = (currency: string) => z.string().trim().transform((s, c) => {
   if (s === '') return null;
-  const cents = parseAmount(s);
+  const cents = parseAmount(s, currency);
   if (cents === null) {
     c.addIssue({ code: 'custom', message: 'Enter amounts like 12.50.' });
     return z.NEVER;
@@ -58,12 +59,12 @@ const optAmount = z.string().trim().transform((s, c) => {
 });
 const optDate = z.string().trim().refine((s) => s === '' || isDate(s), 'Pick real dates.').transform((s) => s || null);
 
-const searchSchema = z.object({
+const searchSchema = (currency: string) => z.object({
   q: z.string().trim().max(MAX_TEXT, `Keep the search under ${MAX_TEXT} characters.`),
   kind: z.enum(['', 'all', 'expense', 'income', 'refund']).transform((k) => (k === 'expense' || k === 'income' || k === 'refund' ? k : null)),
   cat: z.array(z.string().regex(/^\d{1,9}$/)).max(50).transform((a) => [...new Set(a.map(Number))]),
-  min: optAmount,
-  max: optAmount,
+  min: optAmount(currency),
+  max: optAmount(currency),
   from: optDate,
   to: optDate,
 })
@@ -201,7 +202,7 @@ export function searchRouter(ctx: RouteCtx): Router {
     const values = readQuery(req);
     const rawPage = str(req.query['page']);
     const page = /^\d{1,5}$/.test(rawPage) && Number(rawPage) >= 1 && Number(rawPage) <= MAX_PAGE ? Number(rawPage) : 1;
-    const p = searchSchema.safeParse(values);
+    const p = searchSchema(ctx.prefs().currency).safeParse(values);
     if (!p.success) {
       render(req, res, values, null, p.error.issues[0]?.message ?? 'Check the search.', 1);
       return;
@@ -224,7 +225,7 @@ export function searchRouter(ctx: RouteCtx): Router {
   router.get('/entries/search/filters', (req, res) => {
     const values = readQuery(req);
     const tidy = (s: string): string => {
-      const c = parseAmount(s);
+      const c = parseAmount(s, ctx.prefs().currency);
       return c === null ? s : centsToInput(c);
     };
     renderSheet(req, res, 'search-filters', {

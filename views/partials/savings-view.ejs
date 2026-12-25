@@ -116,7 +116,7 @@
     <ul class="blist">
       <% debts.forEach(function (d) { %>
         <li class="debt-li">
-          <a class="bitem debt <%= d.colorClass %><%= d.owedCents > 0 ? ' has-pay' : '' %>" href="/savings/debts/<%= d.id %>" hx-get="/savings/debts/<%= d.id %>" hx-target="#sheet-body">
+          <a class="bitem debt <%= d.colorClass %><%= d.owedCents > 0 ? ' has-pay' : '' %>" href="/savings/debts/<%= d.id %>" hx-get="/savings/debts/<%= d.id %>" hx-target="#sheet-body" data-sheet-title="<%= d.name %>">
             <div class="btop"><span class="dot" aria-hidden="true"></span><strong><%= d.name %></strong><b class="amt"><%= money(d.owedCents) %></b></div>
             <p class="hint"><%= d.kind === 'card' ? 'Card' : 'Loan' %> · <%= d.rateText %><% if (d.minCents) { %> · minimum <%= money(d.minCents) %><% } %></p>
             <% if (d.statusText) { %><p class="debt-status<%= d.statusTone ? ' t-' + d.statusTone : '' %>"><%= d.statusText %></p><% } %>
@@ -132,7 +132,7 @@
           </a>
           <%# Beside the row, not in it (a link can't hold a link): straight to the payment form. %>
           <% if (d.owedCents > 0) { %>
-            <a class="btn btn-secondary debt-pay" href="/savings/debts/<%= d.id %>/pay" hx-get="/savings/debts/<%= d.id %>/pay" hx-target="#sheet-body" aria-label="Pay <%= d.name %>">Pay</a>
+            <a class="btn btn-secondary debt-pay" href="/savings/debts/<%= d.id %>/pay" hx-get="/savings/debts/<%= d.id %>/pay" hx-target="#sheet-body" data-sheet-title="Pay <%= d.name %>" aria-label="Pay <%= d.name %>">Pay</a>
           <% } %>
         </li>
       <% }); %>
@@ -145,7 +145,7 @@
     <ul class="rows">
       <% hiddenDebts.forEach(function (d) { %>
         <li>
-          <a class="row" href="/savings/debts/<%= d.id %>" hx-get="/savings/debts/<%= d.id %>" hx-target="#sheet-body">
+          <a class="row" href="/savings/debts/<%= d.id %>" hx-get="/savings/debts/<%= d.id %>" hx-target="#sheet-body" data-sheet-title="<%= d.name %>">
             <span class="av <%= d.colorClass %> dim" aria-hidden="true"><%= Array.from(d.name)[0].toUpperCase() %></span>
             <span class="row-text"><strong class="muted"><%= d.name %></strong></span>
             <span class="amt muted"><%= money(d.owedCents) %></span>
